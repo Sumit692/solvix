@@ -2,6 +2,11 @@
 
 ### AI-Powered Renewable Energy Planning & Site Analysis Platform
 
+[![CI](https://github.com/Sumit692/solvix/actions/workflows/ci.yml/badge.svg)](https://github.com/Sumit692/solvix/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](LICENSE)
+![Next.js](https://img.shields.io/badge/Next.js-16-black)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-blue)
+
 **Solvix** is an intelligent renewable energy planning platform that helps landowners and farmers understand the renewable energy potential of their land and design optimized solar, wind, and energy-storage systems.
 
 Instead of relying on complex engineering tools or expensive initial consultations, Solvix combines **interactive maps, geospatial analysis, weather and solar data, 3D terrain visualization, financial modeling, and AI-assisted optimization** into one platform.
@@ -303,8 +308,14 @@ The system then uses these constraints as part of the site-analysis and optimiza
 
 # 📂 Project Structure
 
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system diagrams and data-flow details.
+
 ```text
 solvix/
+│
+├── .github/
+│   └── workflows/
+│       └── ci.yml           # Typecheck, lint, test & production build CI
 │
 ├── app/
 │   ├── api/
@@ -351,9 +362,9 @@ solvix/
 │   └── ui/
 │
 ├── docs/
+│   ├── ARCHITECTURE.md
 │   ├── LEARNINGS.md
 │   ├── PRD.md
-│   ├── RALPH_TEMPLATE.md
 │   └── TASK_TRACKER.md
 │
 ├── hooks/
@@ -383,6 +394,11 @@ solvix/
 │   ├── plan-store.ts
 │   └── ui-store.ts
 │
+├── tests/
+│   ├── geo.test.ts
+│   ├── session.test.ts
+│   └── utility-tariff.test.ts
+│
 ├── types/
 │   └── plan.ts
 │
@@ -390,13 +406,24 @@ solvix/
 ├── .gitignore
 ├── components.json
 ├── eslint.config.mjs
+├── LICENSE
 ├── next.config.ts
 ├── package.json
 ├── package-lock.json
 ├── postcss.config.mjs
 ├── proxy.ts
 ├── README.md
-└── tsconfig.json
+├── tsconfig.json
+└── vitest.config.ts
+```
+
+## ✅ Quality Checks
+
+```bash
+npm run typecheck   # TypeScript verification
+npm run lint        # ESLint checks
+npm test            # Vitest unit tests (geo, utility tariffs, session security)
+npm run build       # Production Next.js build
 ```
 
 ---

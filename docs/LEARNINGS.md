@@ -1,6 +1,6 @@
 # Solvix Development Learnings
 
-This document captures learnings, decisions, gotchas, and discoveries made during the RALPH loop development process. Update this file after completing each task.
+This document captures learnings, architectural decisions, and discoveries made during Solvix development. Update this file after completing major features or fixes.
 
 ---
 
@@ -15,7 +15,7 @@ After completing each task:
 
 When starting a new task:
 1. Search this document for relevant prior learnings
-2. Copy relevant sections into your RALPH prompt's "Previous Context" section
+2. Review related constraints and patterns before making changes
 
 ---
 

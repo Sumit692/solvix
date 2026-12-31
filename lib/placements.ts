@@ -1,4 +1,4 @@
-// TeraWatt Renewable Energy Placement Zones
+// Solvix Renewable Energy Placement Zones
 // Location: Caldwell County, TX (29.6724, -97.9230) to (29.6477, -97.9049)
 // Analysis Date: January 25, 2026
 

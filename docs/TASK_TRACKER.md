@@ -1,6 +1,6 @@
 # Solvix Task Tracker
 
-Use this document to track progress through the RALPH loop. Check off items as they're completed.
+Milestone and feature progress tracker for Solvix. Check off items as they are completed.
 
 ---
 
