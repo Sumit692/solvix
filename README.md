@@ -311,6 +311,13 @@ solvix/
 │   │   ├── agent/
 │   │   │   └── optimize/
 │   │   ├── auth/
+│   │   │   ├── callback/
+│   │   │   ├── forgot-password/
+│   │   │   ├── google/
+│   │   │   ├── login/
+│   │   │   ├── logout/
+│   │   │   ├── session/
+│   │   │   └── signup/
 │   │   ├── roof-segmentation/
 │   │   ├── site-analysis/
 │   │   ├── terrain/
@@ -322,10 +329,11 @@ solvix/
 │   ├── forgot-password/
 │   ├── home/
 │   ├── login/
-│   ├── overview/
+│   ├── overview/[id]/
 │   ├── privacy/
 │   ├── register/
 │   ├── terms/
+│   ├── globals.css
 │   ├── layout.tsx
 │   └── page.tsx
 │
@@ -342,26 +350,53 @@ solvix/
 │   ├── overview/
 │   └── ui/
 │
+├── docs/
+│   ├── LEARNINGS.md
+│   ├── PRD.md
+│   ├── RALPH_TEMPLATE.md
+│   └── TASK_TRACKER.md
+│
 ├── hooks/
+│   ├── use-constraints-validation.ts
+│   └── use-mobile.ts
 │
 ├── lib/
-│   ├── auth/
+│   ├── auth0-m2m.ts
+│   ├── auth0-provider.tsx
+│   ├── auth0.ts
+│   ├── energy-estimator.ts
+│   ├── gemini.ts
+│   ├── geo.ts
 │   ├── mock-data.ts
 │   ├── placements.ts
-│   └── utils.ts
+│   ├── session.ts
+│   ├── site-analysis.ts
+│   ├── utility-tariff.ts
+│   ├── utils.ts
+│   └── zustand-storage.ts
+│
+├── mobile/                  # Separate Expo / React Native companion app
+│
+├── public/
 │
 ├── stores/
-│   ├── auth-store.ts
 │   ├── plan-store.ts
 │   └── ui-store.ts
 │
 ├── types/
+│   └── plan.ts
 │
-├── PRD.md
-├── LEARNINGS.md
-├── TASK_TRACKER.md
+├── .env.example
+├── .gitignore
+├── components.json
+├── eslint.config.mjs
+├── next.config.ts
 ├── package.json
-└── README.md
+├── package-lock.json
+├── postcss.config.mjs
+├── proxy.ts
+├── README.md
+└── tsconfig.json
 ```
 
 ---
@@ -423,11 +458,13 @@ Solvix uses Next.js API routes for its backend functionality.
 | `/api/roof-segmentation`  | Processes roof suitability information                 |
 | `/api/utility-tariff`     | Retrieves/estimates location-based electricity tariffs |
 | `/api/agent/optimize`     | Runs the optimization workflow                         |
-| `/api/auth/login`         | Authentication                                         |
-| `/api/auth/signup`        | User registration                                      |
-| `/api/auth/logout`        | Logout                                                 |
-| `/api/auth/session`       | Session information                                    |
-| `/api/auth/callback`      | Authentication callback                                |
+| `/api/auth/login`           | Email/password authentication (Supabase)                |
+| `/api/auth/signup`          | User registration (Supabase)                            |
+| `/api/auth/forgot-password` | Sends password reset email (Supabase)                   |
+| `/api/auth/google`          | Starts Auth0 Google OAuth flow with CSRF `state`        |
+| `/api/auth/callback`        | Validates OAuth `state` and issues signed session cookie |
+| `/api/auth/logout`          | Clears session cookie                                   |
+| `/api/auth/session`         | Returns verified session status                         |
 
 ---
 
