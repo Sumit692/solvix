@@ -1454,7 +1454,7 @@ export default function AreaSelectPage() {
 
               <AnimatePresence>
                 {!isProspecting && (
-                  <AddressSearch className="absolute top-4 left-1/2 -translate-x-1/2 z-[1000]" />
+                  <AddressSearch className="absolute top-4 left-[196px] right-4 w-auto max-w-md z-[1000] lg:left-1/2 lg:right-auto lg:-translate-x-1/2 lg:w-full" />
                 )}
               </AnimatePresence>
 

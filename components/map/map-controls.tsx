@@ -165,11 +165,11 @@ function LayerToggle({ currentLayer, onLayerChange }: LayerToggleProps) {
       <AnimatePresence>
         {isOpen && (
           <motion.div
-            initial={{ opacity: 0, x: -10, scale: 0.95 }}
-            animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: -10, scale: 0.95 }}
+            initial={{ opacity: 0, y: 8, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.95 }}
             transition={{ duration: 0.15 }}
-            className="absolute left-12 bottom-0 flex gap-1 bg-background/95 backdrop-blur-sm rounded-lg shadow-lg p-1 border border-border/50"
+            className="absolute left-0 bottom-12 flex flex-col gap-1 bg-background/95 backdrop-blur-sm rounded-lg shadow-lg p-1 border border-border/50"
           >
             {layers.map((layer) => (
               <Button
@@ -214,7 +214,7 @@ export function MapControls({
       animate={{ opacity: 1, x: 0 }}
       transition={{ delay: 0.4, duration: 0.3 }}
       className={cn(
-        'absolute bottom-6 left-4 z-[1000] flex flex-col gap-2',
+        'absolute bottom-16 left-4 z-[1000] flex flex-col gap-2',
         className
       )}
     >
