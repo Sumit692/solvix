@@ -17,7 +17,7 @@ Instead of relying on complex engineering tools or expensive initial consultatio
 
 ## 🚀 Live Demo
 
-🌐 **[solvix-energy.vercel.app](https://solvix-energy.vercel.app)**
+🌐 **[solvix-sigma.vercel.app](https://solvix-sigma.vercel.app)**
 
 ---
 
