@@ -86,7 +86,7 @@ export function EquipmentMarker({
     <Marker
       ref={markerRef}
       position={[placement.position.lat, placement.position.lng]}
-      icon={icon}
+      icon={icon ?? undefined}
       eventHandlers={{
         click: handleClick,
         mouseover: () => setIsHovered(true),

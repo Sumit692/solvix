@@ -1,21 +1,14 @@
 import { NextRequest } from 'next/server';
+import { calculateAreaWithUnits, calculateCentroid } from '@/lib/geo';
+import { resolveUtilityTariff } from '@/lib/utility-tariff';
 
-const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
+const clamp = (value: number, min: number, max: number) =>
+  Math.min(Math.max(value, min), max);
 
-function average(values: number[]) {
-  if (!values.length) return 0;
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
-}
-
-function averageNumber(values: number[]) {
-  if (!Array.isArray(values) || !values.length) return 0;
-  return values.reduce((sum, value) => sum + Number(value || 0), 0) / values.length;
-}
-
-function getPolygonCenter(coordinates: Array<{ lat: number; lng: number }>) {
-  const lat = average(coordinates.map((p) => p.lat));
-  const lng = average(coordinates.map((p) => p.lng));
-  return { lat, lng };
+function average(values: number[]): number {
+  const finite = values.filter((v) => Number.isFinite(v));
+  if (!finite.length) return 0;
+  return finite.reduce((sum, value) => sum + value, 0) / finite.length;
 }
 
 function estimateRoofSuitability(latitude: number) {
@@ -25,9 +18,13 @@ function estimateRoofSuitability(latitude: number) {
   return 0.72;
 }
 
-async function fetchJson<T>(url: string): Promise<T | null> {
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T | null> {
   try {
-    const response = await fetch(url, { cache: 'no-store' });
+    const response = await fetch(url, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
+      ...init,
+    });
     if (!response.ok) return null;
     return (await response.json()) as T;
   } catch {
@@ -36,93 +33,113 @@ async function fetchJson<T>(url: string): Promise<T | null> {
 }
 
 async function resolveLocationLabel(lat: number, lng: number) {
-  const reverseGeocode = await fetchJson<{ display_name?: string; address?: Record<string, string> }>(
-    `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`
+  const reverseGeocode = await fetchJson<{
+    display_name?: string;
+    address?: Record<string, string>;
+  }>(
+    `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`,
+    {
+      headers: {
+        'User-Agent': 'Solvix-Renewable-Planner/1.0',
+        Accept: 'application/json',
+      },
+    }
   );
 
   const address = reverseGeocode?.address ?? {};
-  const city = address.city || address.town || address.village || address.municipality || 'site';
-  const country = address.country || 'local';
-  return { city, country, displayName: reverseGeocode?.display_name || `${city}, ${country}` };
+  const city =
+    address.city || address.town || address.village || address.municipality || 'Selected site';
+  const country = address.country || '';
+  const countryCode = address.country_code || '';
+  const postcode = address.postcode || undefined;
+  return {
+    city,
+    country,
+    countryCode,
+    postcode,
+    displayName: reverseGeocode?.display_name || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+  };
+}
+
+interface OpenMeteoForecast {
+  hourly?: {
+    temperature_2m?: number[];
+    cloud_cover?: number[];
+    shortwave_radiation?: number[];
+    direct_normal_irradiance?: number[];
+    global_tilted_irradiance?: number[];
+    wind_speed_10m?: number[];
+  };
+  current?: {
+    temperature_2m?: number;
+    precipitation?: number;
+    cloud_cover?: number;
+  };
 }
 
 async function getWeatherAndIrradiance(lat: number, lng: number) {
-  const weatherResponse = await fetchJson<{ hourly?: { temperature_2m?: number[]; cloud_cover?: number[]; shortwave_radiation?: number[]; direct_normal_irradiance?: number[]; global_tilted_irradiation?: number[]; wind_speed_10m?: number[] }; current?: { temperature_2m?: number; precipitation?: number; cloud_cover?: number } }>(
-    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,cloud_cover,precipitation&hourly=temperature_2m,cloud_cover,shortwave_radiation,direct_normal_irradiance,global_tilted_irradiation,wind_speed_10m&daily=sunrise,sunset&timezone=auto&forecast_days=3`
+  const weatherResponse = await fetchJson<OpenMeteoForecast>(
+    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,cloud_cover,precipitation&hourly=temperature_2m,cloud_cover,shortwave_radiation,direct_normal_irradiance,global_tilted_irradiance,wind_speed_10m&daily=sunrise,sunset&timezone=auto&forecast_days=3`
   );
 
   let weather = {
     dailySolar: 5.1,
     avgTemperature: 24,
     avgCloudCover: 35,
-    precipitation: 0.7,
+    precipitation: 0,
     windSpeedMph: 8.4,
-    source: 'Open-Meteo forecast',
+    source: 'Fallback regional estimate',
   };
 
   let irradiance = {
     ghi: 5.1,
     dni: 5.6,
     peakSunHours: 5.1,
-    source: 'Open-Meteo solar radiation',
+    source: 'Fallback regional estimate',
   };
 
-  if (weatherResponse) {
-    const temps = weatherResponse.hourly?.temperature_2m ?? [];
-    const solar = weatherResponse.hourly?.shortwave_radiation ?? [];
-    const cloudCover = weatherResponse.hourly?.cloud_cover ?? [];
-    const ghiValues = weatherResponse.hourly?.global_tilted_irradiation ?? [];
-    const dniValues = weatherResponse.hourly?.direct_normal_irradiance ?? [];
-    const windValues = weatherResponse.hourly?.wind_speed_10m ?? [];
+  let isLive = false;
 
-    const ghiAverage = averageNumber(ghiValues.length ? ghiValues : solar);
-    const dniAverage = averageNumber(dniValues.length ? dniValues : solar);
-    const windSpeedMph = averageNumber(windValues) * 0.621371;
+  if (weatherResponse?.hourly) {
+    const temps = weatherResponse.hourly.temperature_2m ?? [];
+    const solar = weatherResponse.hourly.shortwave_radiation ?? [];
+    const cloudCover = weatherResponse.hourly.cloud_cover ?? [];
+    const ghiValues = weatherResponse.hourly.global_tilted_irradiance ?? [];
+    const dniValues = weatherResponse.hourly.direct_normal_irradiance ?? [];
+    const windValues = weatherResponse.hourly.wind_speed_10m ?? [];
+
+    // Open-Meteo hourly radiation is W/m².
+    // Daily insolation (kWh/m²/day = peak sun hours) = mean(W/m²) * 24h / 1000.
+    const ghiMeanWm2 = average(ghiValues.length ? ghiValues : solar);
+    const dniMeanWm2 = average(dniValues.length ? dniValues : solar);
+    const dailyGhiKwh = ghiMeanWm2 > 0 ? clamp((ghiMeanWm2 * 24) / 1000, 1.2, 9.5) : 5.1;
+    const dailyDniKwh = dniMeanWm2 > 0 ? clamp((dniMeanWm2 * 24) / 1000, 1.0, 10.5) : 5.6;
+
+    // Open-Meteo wind_speed_10m defaults to km/h -> mph
+    const windSpeedMph = average(windValues) * 0.621371;
+    const avgTemp = average(temps);
+    const avgCloud = average(cloudCover);
 
     weather = {
-      dailySolar: (ghiAverage / 1000) || 5.1,
-      avgTemperature: averageNumber(temps) || 24,
-      avgCloudCover: averageNumber(cloudCover) || 35,
-      precipitation: weatherResponse.current?.precipitation ?? 0.7,
-      windSpeedMph: Number((windSpeedMph || 8.4).toFixed(1)),
-      source: 'Open-Meteo forecast',
+      dailySolar: Number(dailyGhiKwh.toFixed(2)),
+      avgTemperature: Number((temps.length ? avgTemp : 24).toFixed(1)),
+      avgCloudCover: Number((cloudCover.length ? avgCloud : 35).toFixed(0)),
+      precipitation: Number((weatherResponse.current?.precipitation ?? 0).toFixed(2)),
+      windSpeedMph: Number((windValues.length ? windSpeedMph : 8.4).toFixed(1)),
+      source: 'Open-Meteo live forecast',
     };
 
     irradiance = {
-      ghi: Number((ghiAverage / 1000).toFixed(2)) || 5.1,
-      dni: Number((dniAverage / 1000).toFixed(2)) || 5.6,
-      peakSunHours: Number((ghiAverage / 1000).toFixed(2)) || 5.1,
+      ghi: Number(dailyGhiKwh.toFixed(2)),
+      dni: Number(dailyDniKwh.toFixed(2)),
+      peakSunHours: Number(dailyGhiKwh.toFixed(2)),
       source: 'Open-Meteo solar radiation',
     };
+
+    isLive = true;
   }
 
-  return { weather, irradiance };
-}
-
-function resolveTariffByCountry(country: string, latitude: number) {
-  const normalized = (country || '').toLowerCase();
-
-  const locationRates: Record<string, number> = {
-    india: 7.6,
-    'united states': 0.16,
-    australia: 0.28,
-    'united kingdom': 0.25,
-    germany: 0.35,
-    france: 0.22,
-    spain: 0.24,
-    italy: 0.26,
-    canada: 0.18,
-    brazil: 0.6,
-  };
-
-  const fallback = Math.abs(latitude) < 10 ? 7.6 : Math.abs(latitude) < 25 ? 7.1 : Math.abs(latitude) < 45 ? 0.21 : 0.24;
-  const baseRate = locationRates[normalized] ?? fallback;
-
-  return {
-    ratePerKwh: Number(baseRate.toFixed(3)),
-    currency: normalized === 'india' || normalized === 'in' ? 'INR' : 'INR',
-    source: 'Location-based utility tariff estimate',
-  };
+  return { weather, irradiance, isLive };
 }
 
 function getSatelliteImageUrl(lat: number, lng: number) {
@@ -134,134 +151,174 @@ function getSatelliteImageUrl(lat: number, lng: number) {
   return `https://api.mapbox.com/styles/v1/mapbox/satellite-v9/static/${lng},${lat},14,600x420?access_token=${mapboxToken}`;
 }
 
-async function resolveUtilityTariffByLocation(address?: string, postalCode?: string, lat?: number, lng?: number) {
-  const payload = {
-    address,
-    postalCode,
-    latitude: lat,
-    longitude: lng,
-  };
-
-  try {
-    const response = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/utility-tariff`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      cache: 'no-store',
-    });
-
-    if (!response.ok) {
-      return {
-        ratePerKwh: 7.6,
-        currency: 'INR',
-        source: 'Fallback estimate',
-        regionLabel: address || postalCode || 'Unknown region',
-      };
-    }
-
-    const data = await response.json();
-    return {
-      ...data,
-      ratePerKwh: Number(data?.ratePerKwh ?? 7.6),
-      currency: 'INR',
-    };
-  } catch {
-    return {
-      ratePerKwh: 7.6,
-      currency: 'INR',
-      source: 'Fallback estimate',
-      regionLabel: address || postalCode || 'Unknown region',
-    };
-  }
-}
-
 export async function POST(request: NextRequest) {
   try {
-    const { coordinates = [], constraints = {} } = await request.json();
+    const body = await request.json().catch(() => null);
+    const coordinates = body?.coordinates;
+    const constraints = body?.constraints ?? {};
 
-    if (!Array.isArray(coordinates) || coordinates.length < 3) {
-      return Response.json({ error: 'Invalid polygon coordinates' }, { status: 400 });
+    if (
+      !Array.isArray(coordinates) ||
+      coordinates.length < 3 ||
+      coordinates.some(
+        (p) =>
+          !p ||
+          typeof p.lat !== 'number' ||
+          typeof p.lng !== 'number' ||
+          !Number.isFinite(p.lat) ||
+          !Number.isFinite(p.lng) ||
+          Math.abs(p.lat) > 90 ||
+          Math.abs(p.lng) > 180
+      )
+    ) {
+      return Response.json(
+        { error: 'Please provide a valid polygon with at least 3 lat/lng coordinates.' },
+        { status: 400 }
+      );
     }
 
-    const center = getPolygonCenter(coordinates);
-    const lat = center.lat;
-    const lng = center.lng;
-    const areaAcres = Math.max(
-      1,
-      Math.abs(
-        (Math.max(...coordinates.map((p) => p.lat)) - Math.min(...coordinates.map((p) => p.lat))) *
-        (Math.max(...coordinates.map((p) => p.lng)) - Math.min(...coordinates.map((p) => p.lng))) *
-        250000
-      )
-    );
+    const center = calculateCentroid(coordinates);
+    const { lat, lng } = center;
+    const areaUnits = calculateAreaWithUnits(coordinates);
+    const areaAcres = Math.max(areaUnits.acres, 0.05);
 
-    const { weather, irradiance } = await getWeatherAndIrradiance(lat, lng);
-    const effectiveWindSpeed = Number(weather.windSpeedMph || 8.4);
+    const [{ weather, irradiance, isLive }, locationInfo] = await Promise.all([
+      getWeatherAndIrradiance(lat, lng),
+      resolveLocationLabel(lat, lng),
+    ]);
 
-    const roofSuitability = estimateRoofSuitability(lat);
-    const roofPotentialKw = clamp(areaAcres * 0.9 * roofSuitability * (0.9 + (weather.dailySolar / 8)), 5, 2500);
-    const panelCount = Math.max(12, Math.round(roofPotentialKw * 4.5));
+    const tariff = await resolveUtilityTariff({
+      address: locationInfo.displayName,
+      country: locationInfo.country,
+      countryCode: locationInfo.countryCode,
+      postalCode: locationInfo.postcode,
+      latitude: lat,
+      longitude: lng,
+    });
 
-    const locationInfo = await resolveLocationLabel(lat, lng);
-    const tariff = await resolveUtilityTariffByLocation(locationInfo.displayName, undefined, lat, lng);
     const mapboxImageUrl = getSatelliteImageUrl(lat, lng);
 
     const techs = Array.isArray(constraints?.technical?.technologies)
-      ? constraints.technical.technologies
+      ? (constraints.technical.technologies as string[])
       : ['solar'];
-    const goal = constraints?.energy?.primaryGoal ?? 'offset';
-    const targetProduction = Number(constraints?.energy?.targetProduction ?? 0);
+    const goal = String(constraints?.energy?.primaryGoal ?? 'offset');
+    const targetProductionMonthly = Number(constraints?.energy?.targetProduction ?? 0);
     const budgetMin = Number(constraints?.budget?.min ?? 50000);
     const budgetMax = Number(constraints?.budget?.max ?? 150000);
 
-    const systemSizeKw = clamp(
-      roofPotentialKw * (goal === 'income' ? 1.2 : goal === 'independence' ? 1.15 : 1) * (techs.includes('storage') ? 1.1 : 1) * Math.max(0.8, targetProduction / 4000 || 1),
-      4,
-      2500
+    const roofSuitability = estimateRoofSuitability(lat);
+    // Typical ground-mounted solar density: ~200 kW/acre usable, scaled conservatively
+    const usableAcres = Math.min(areaAcres, 25);
+    const areaBasedPotentialKw = clamp(
+      usableAcres * 35 * roofSuitability * (0.85 + weather.dailySolar / 12),
+      3,
+      500
+    );
+    const panelCount = Math.max(6, Math.round(areaBasedPotentialKw / 0.44));
+
+    const goalMultiplier =
+      goal === 'income' ? 1.2 : goal === 'independence' ? 1.15 : goal === 'environmental' ? 1.1 : 1.0;
+    const techMultiplier =
+      1 +
+      (techs.includes('wind') ? 0.12 : 0) +
+      (techs.includes('storage') ? 0.08 : 0) +
+      (techs.includes('hydro') ? 0.1 : 0);
+    const targetFactor =
+      targetProductionMonthly > 0
+        ? clamp((targetProductionMonthly * 12) / Math.max(areaBasedPotentialKw * 1450, 1), 0.5, 1.5)
+        : 1.0;
+
+    const systemSizeKw = Number(
+      clamp(areaBasedPotentialKw * goalMultiplier * techMultiplier * targetFactor, 3, 500).toFixed(1)
     );
 
-    const annualProductionKwh = clamp(
-      systemSizeKw * 1700 * (1 + weather.dailySolar / 16) * (1 - weather.avgCloudCover / 200) * (1 + effectiveWindSpeed / 100),
-      12000,
-      4500000
+    // Real PV yield formula: kW × PeakSunHours × 365 × PerformanceRatio (0.78 adjusted for temp/wind)
+    const tempDerate = clamp(1 - Math.max(0, weather.avgTemperature - 25) * 0.004, 0.88, 1.04);
+    const cloudAdjustment = clamp(1 - (weather.avgCloudCover - 30) * 0.002, 0.82, 1.08);
+    const windBonus = techs.includes('wind') ? 1 + clamp(weather.windSpeedMph / 60, 0.05, 0.35) : 1;
+
+    const annualProductionKwh = Math.round(
+      systemSizeKw * irradiance.peakSunHours * 365 * 0.78 * tempDerate * cloudAdjustment * windBonus
     );
 
-    const co2OffsetTons = clamp(annualProductionKwh / 2500, 12, 15000);
-    const totalCost = clamp(systemSizeKw * 62000 + (techs.includes('storage') ? 520000 : 0), 120000, 80000000);
-    const incentivesRate = 0.24 + (techs.includes('storage') ? 0.05 : 0);
-    const netCostAfterIncentives = clamp(totalCost * (1 - incentivesRate), 70000, 70000000);
-    const annualSavings = clamp(annualProductionKwh * tariff.ratePerKwh, 22000, 18000000);
-    const paybackYears = clamp(netCostAfterIncentives / annualSavings, 2.4, 18);
-    const roi25Year = clamp(((annualSavings * 25) - netCostAfterIncentives) / Math.max(netCostAfterIncentives, 1) * 100, 10, 800);
+    // India/global grid emission factor ~0.72 kg CO2/kWh = 0.00072 metric tons/kWh
+    const co2OffsetTons = Number((annualProductionKwh * 0.00072).toFixed(1));
+
+    // Typical Indian installed cost benchmark ~₹58,000/kW (utility scales down slightly)
+    const costPerKw = systemSizeKw > 100 ? 48000 : systemSizeKw > 25 ? 54000 : 60000;
+    const storageCost = techs.includes('storage') ? Math.round(Math.min(systemSizeKw * 14000, 1800000)) : 0;
+    const windCost = techs.includes('wind') ? Math.round(Math.min(systemSizeKw * 10000, 1200000)) : 0;
+    const totalCost = Math.round(systemSizeKw * costPerKw + storageCost + windCost);
+
+    const isIndia = tariff.country === 'india';
+    const baseSubsidyRate = isIndia ? 0.25 : 0.3;
+    const storageSubsidyAmount = techs.includes('storage') ? Math.round(storageCost * 0.1) : 0;
+    const baseIncentiveAmount = Math.round(totalCost * baseSubsidyRate);
+
+    const incentives = [
+      isIndia
+        ? {
+            name: 'PM-Surya Ghar / MNRE Subsidy',
+            amount: baseIncentiveAmount,
+            description: 'Estimated 25% central/state renewable capital subsidy',
+          }
+        : {
+            name: 'Solar Investment Tax Credit (30%)',
+            amount: baseIncentiveAmount,
+            description: 'Estimated federal renewable energy tax credit',
+          },
+      ...(storageSubsidyAmount > 0
+        ? [
+            {
+              name: 'Storage Incentive',
+              amount: storageSubsidyAmount,
+              description: 'Estimated battery storage rebate / depreciation benefit',
+            },
+          ]
+        : []),
+    ];
+
+    const totalIncentives = incentives.reduce((sum, item) => sum + item.amount, 0);
+    const netCostAfterIncentives = Math.max(Math.round(totalCost - totalIncentives), 1);
+
+    const annualSavings = Math.round(annualProductionKwh * tariff.rateInrPerKwh);
+    const paybackYears = Number(
+      clamp(netCostAfterIncentives / Math.max(annualSavings, 1), 1.5, 25).toFixed(1)
+    );
+    const roi25Year = Number(
+      clamp(
+        ((annualSavings * 25 - netCostAfterIncentives) / Math.max(netCostAfterIncentives, 1)) * 100,
+        0,
+        1500
+      ).toFixed(1)
+    );
 
     return Response.json({
-      systemSizeKw: Number(systemSizeKw.toFixed(1)),
-      annualProductionKwh: Math.round(annualProductionKwh),
-      co2OffsetTons: Number(co2OffsetTons.toFixed(1)),
-      totalCost: Math.round(totalCost),
-      netCostAfterIncentives: Math.round(netCostAfterIncentives),
-      annualSavings: Math.round(annualSavings),
-      paybackYears: Number(paybackYears.toFixed(2)),
-      roi25Year: Number(roi25Year.toFixed(1)),
+      systemSizeKw,
+      annualProductionKwh,
+      co2OffsetTons,
+      totalCost,
+      netCostAfterIncentives,
+      annualSavings,
+      paybackYears,
+      roi25Year,
+      incentives,
       weather,
       irradiance,
-      utilityTariff: {
-        ratePerKwh: Number(tariff.ratePerKwh ?? 7.6),
-        currency: 'INR',
-        source: tariff.source ?? 'Provider-backed tariff lookup',
-        regionLabel: tariff.regionLabel || locationInfo.displayName,
-      },
+      utilityTariff: tariff,
       satellite: {
-        source: mapboxImageUrl ? 'Mapbox Satellite' : 'OpenStreetMap fallback',
+        source: mapboxImageUrl ? 'Mapbox Satellite' : 'Esri / OpenStreetMap',
         imageUrl: mapboxImageUrl ?? undefined,
         zoom: 14,
       },
       rooftopImage: mapboxImageUrl ?? undefined,
       roof: {
         suitability: Math.round(roofSuitability * 100),
-        roofPotentialKw: Number(roofPotentialKw.toFixed(1)),
+        roofPotentialKw: Number(areaBasedPotentialKw.toFixed(1)),
         panelCount,
-        extractionSource: mapboxImageUrl ? 'Mapbox Satellite + polygon analysis' : 'Polygon + irradiance-derived roof estimate',
+        extractionSource: mapboxImageUrl
+          ? 'Mapbox Satellite + geodesic polygon analysis'
+          : 'Geodesic polygon + Open-Meteo irradiance estimate',
       },
       metadata: {
         latitude: lat,
@@ -270,52 +327,14 @@ export async function POST(request: NextRequest) {
         budgetMin,
         budgetMax,
         region: locationInfo.displayName,
+        dataQuality: isLive ? 'live' : 'fallback',
       },
     });
   } catch (error) {
     console.error('site analysis error', error);
     return Response.json(
-      {
-        systemSizeKw: 40,
-        annualProductionKwh: 62000,
-        co2OffsetTons: 28,
-        totalCost: 2500000,
-        netCostAfterIncentives: 1750000,
-        annualSavings: 520000,
-        paybackYears: 6.2,
-        roi25Year: 145,
-        weather: {
-          dailySolar: 5.1,
-          avgTemperature: 24,
-          avgCloudCover: 35,
-          precipitation: 0.7,
-          windSpeedMph: 8.4,
-          source: 'Fallback estimate',
-        },
-        irradiance: {
-          ghi: 5.1,
-          dni: 5.6,
-          peakSunHours: 5.1,
-          source: 'Fallback estimate',
-        },
-        utilityTariff: {
-          ratePerKwh: 7.6,
-          currency: 'INR',
-          source: 'Fallback estimate',
-          regionLabel: 'Fallback region',
-        },
-        satellite: {
-          source: 'Fallback estimate',
-          zoom: 14,
-        },
-        roof: {
-          suitability: 80,
-          roofPotentialKw: 75,
-          panelCount: 180,
-          extractionSource: 'Fallback estimate',
-        },
-      },
-      { status: 200 }
+      { error: 'Unable to complete site analysis. Please try again.' },
+      { status: 500 }
     );
   }
 }

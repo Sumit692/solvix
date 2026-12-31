@@ -1,19 +1,16 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { MapContainer as LeafletMapContainer, TileLayer, useMap } from 'react-leaflet';
 import type * as Leaflet from 'leaflet';
 import { cn } from '@/lib/utils';
 import { TILE_LAYERS, type TileLayerType } from './tile-layers';
 import 'leaflet/dist/leaflet.css';
 
-function getLeaflet() {
-  if (typeof window === 'undefined') return null;
-  return require('leaflet') as typeof import('leaflet');
-}
-
-const DEFAULT_CENTER: Leaflet.LatLngExpression = [39.8283, -98.5795];
+const DEFAULT_CENTER: Leaflet.LatLngExpression = [20.5937, 78.9629];
 const DEFAULT_ZOOM = 5;
+
+const emptySubscribe = () => () => {};
 
 interface MapContainerProps {
   center?: Leaflet.LatLngExpression;
@@ -72,16 +69,19 @@ function useLeafletIconFix() {
 
   useEffect(() => {
     if (hasFixedRef.current) return;
-    const Leaflet = getLeaflet();
-    if (!Leaflet) return;
-
     hasFixedRef.current = true;
 
-    delete (Leaflet.Icon.Default.prototype as unknown as { _getIconUrl?: unknown })._getIconUrl;
-    Leaflet.Icon.Default.mergeOptions({
-      iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
-      iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
-      shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+    import('leaflet').then((mod) => {
+      const L = mod.default ?? mod;
+      delete (L.Icon.Default.prototype as unknown as { _getIconUrl?: unknown })._getIconUrl;
+      L.Icon.Default.mergeOptions({
+        iconRetinaUrl:
+          'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
+        iconUrl:
+          'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
+        shadowUrl:
+          'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+      });
     });
   }, []);
 }
@@ -107,13 +107,13 @@ export function MapContainerComponent({
   children,
   autoLocate = false,
 }: MapContainerProps) {
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 
   useLeafletIconFix();
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   if (!mounted) {
     return (

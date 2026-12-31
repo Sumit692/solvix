@@ -5,16 +5,28 @@ const POINTS_PER_REQUEST = 100;
 
 export async function POST(request: NextRequest) {
   try {
-    const { coordinates } = await request.json();
+    const body = await request.json().catch(() => null);
+    const coordinates = body?.coordinates;
 
-    if (!Array.isArray(coordinates) || coordinates.length < 3) {
-      return new Response(
-        JSON.stringify({ error: 'Invalid coordinates' }),
-        { status: 400, headers: { 'Content-Type': 'application/json' } }
-      );
+    if (
+      !Array.isArray(coordinates) ||
+      coordinates.length < 3 ||
+      coordinates.some(
+        (coord) =>
+          !coord ||
+          typeof coord.lat !== 'number' ||
+          typeof coord.lng !== 'number' ||
+          !Number.isFinite(coord.lat) ||
+          !Number.isFinite(coord.lng)
+      )
+    ) {
+      return Response.json({ error: 'Invalid coordinates' }, { status: 400 });
     }
 
-    let north = -Infinity, south = Infinity, east = -Infinity, west = Infinity;
+    let north = -Infinity;
+    let south = Infinity;
+    let east = -Infinity;
+    let west = Infinity;
     for (const coord of coordinates) {
       north = Math.max(north, coord.lat);
       south = Math.min(south, coord.lat);
@@ -29,8 +41,8 @@ export async function POST(request: NextRequest) {
     const gridHeight = GRID_SIZE;
     const totalPoints = gridWidth * gridHeight;
 
-    const latStep = latRange / (gridHeight - 1);
-    const lngStep = lngRange / (gridWidth - 1);
+    const latStep = latRange > 0 ? latRange / (gridHeight - 1) : 0;
+    const lngStep = lngRange > 0 ? lngRange / (gridWidth - 1) : 0;
 
     const allPoints: { lat: number; lng: number; idx: number }[] = [];
     for (let y = 0; y < gridHeight; y++) {
@@ -52,41 +64,50 @@ export async function POST(request: NextRequest) {
 
     const results = await Promise.all(
       chunks.map(async (chunk) => {
-        const lats = chunk.map(p => p.lat.toFixed(6)).join(',');
-        const lngs = chunk.map(p => p.lng.toFixed(6)).join(',');
-        const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`;
-        
-        const res = await fetch(url);
-        if (!res.ok) {
-          console.error('Open-Meteo error:', res.status);
+        try {
+          const lats = chunk.map((p) => p.lat.toFixed(6)).join(',');
+          const lngs = chunk.map((p) => p.lng.toFixed(6)).join(',');
+          const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`;
+
+          const res = await fetch(url, {
+            cache: 'no-store',
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!res.ok) {
+            console.error('Open-Meteo elevation error:', res.status);
+            return { chunk, elevations: chunk.map(() => 0) };
+          }
+
+          const data = await res.json();
+          const chunkElev = Array.isArray(data?.elevation)
+            ? (data.elevation as number[])
+            : chunk.map(() => 0);
+          return { chunk, elevations: chunkElev };
+        } catch (err) {
+          console.error('Open-Meteo elevation chunk failed:', err);
           return { chunk, elevations: chunk.map(() => 0) };
         }
-        
-        const data = await res.json();
-        return { chunk, elevations: data.elevation as number[] };
       })
     );
 
     for (const { chunk, elevations: chunkElevations } of results) {
       chunk.forEach((point, i) => {
-        elevations[point.idx] = chunkElevations[i] ?? 0;
+        const val = chunkElevations[i];
+        elevations[point.idx] = typeof val === 'number' && Number.isFinite(val) ? val : 0;
       });
     }
 
-    return new Response(
-      JSON.stringify({
-        elevation: elevations,
-        gridWidth,
-        gridHeight,
-        bounds: { north, south, east, west },
-      }),
-      { headers: { 'Content-Type': 'application/json' } }
-    );
+    return Response.json({
+      elevation: elevations,
+      gridWidth,
+      gridHeight,
+      bounds: { north, south, east, west },
+    });
   } catch (error) {
     console.error('Elevation API error:', error);
-    return new Response(
-      JSON.stringify({ error: 'Failed to fetch elevation data' }),
-      { status: 500, headers: { 'Content-Type': 'application/json' } }
+    return Response.json(
+      { error: 'Failed to fetch elevation data' },
+      { status: 500 }
     );
   }
 }

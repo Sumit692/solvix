@@ -14,7 +14,11 @@ interface AuthContextType {
     isLoading: boolean;
     user: User | null;
     login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
-    signup: (email: string, password: string, name?: string) => Promise<{ success: boolean; error?: string }>;
+    signup: (
+        email: string,
+        password: string,
+        name?: string
+    ) => Promise<{ success: boolean; error?: string; requiresLogin?: boolean; message?: string }>;
     logout: () => Promise<void>;
     checkSession: () => Promise<void>;
 }
@@ -84,7 +88,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
 
             if (data.requiresLogin) {
-                return { success: true };
+                return {
+                    success: true,
+                    requiresLogin: true,
+                    message: data.message || 'Account created. Please verify your email.',
+                };
             }
 
             setIsAuthenticated(true);

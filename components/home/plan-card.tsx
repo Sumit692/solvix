@@ -171,7 +171,8 @@ export function PlanCard({ plan }: PlanCardProps) {
                       System
                     </div>
                     <div className="font-semibold text-sm text-foreground">
-                      5,000.0 <span className="text-[10px] text-muted-foreground font-normal">kW</span>
+                      {plan.analysis.systemSizeKw.toLocaleString('en-IN', { maximumFractionDigits: 1 })}{' '}
+                      <span className="text-[10px] text-muted-foreground font-normal">kW</span>
                     </div>
                   </div>
                   <div className="bg-stone-50 dark:bg-stone-900/50 p-2.5 rounded-lg">
@@ -180,16 +181,18 @@ export function PlanCard({ plan }: PlanCardProps) {
                       Annual
                     </div>
                     <div className="font-semibold text-sm text-foreground">
-                      9.6M <span className="text-[10px] text-muted-foreground font-normal">kWh</span>
+                      {formatNumber(plan.analysis.annualProductionKwh)}{' '}
+                      <span className="text-[10px] text-muted-foreground font-normal">kWh</span>
                     </div>
                   </div>
                   <div className="bg-stone-50 dark:bg-stone-900/50 p-2.5 rounded-lg">
                     <div className="flex items-center gap-1 text-muted-foreground text-[10px] uppercase tracking-wide mb-0.5">
                       <Leaf className="h-3 w-3 text-emerald-600" />
-                      CO2 Offset
+                      CO₂ Offset
                     </div>
                     <div className="font-semibold text-sm text-foreground">
-                      3,578.0 <span className="text-[10px] text-muted-foreground font-normal">tons/yr</span>
+                      {plan.analysis.co2OffsetTons.toLocaleString('en-IN', { maximumFractionDigits: 1 })}{' '}
+                      <span className="text-[10px] text-muted-foreground font-normal">tons/yr</span>
                     </div>
                   </div>
                   <div className="bg-stone-50 dark:bg-stone-900/50 p-2.5 rounded-lg">
@@ -198,7 +201,8 @@ export function PlanCard({ plan }: PlanCardProps) {
                       Payback
                     </div>
                     <div className="font-semibold text-sm text-foreground">
-                      3.5 <span className="text-[10px] text-muted-foreground font-normal">years</span>
+                      {plan.financials.paybackYears.toFixed(1)}{' '}
+                      <span className="text-[10px] text-muted-foreground font-normal">years</span>
                     </div>
                   </div>
                 </div>

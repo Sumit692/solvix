@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import nextDynamic from 'next/dynamic';
 import type { Map as LeafletMap } from 'leaflet';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Leaf, Crosshair, Ruler, MapPin, Sparkles } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { toast } from 'sonner';
 import { DynamicMap, type TileLayerType, type PolygonCoordinates, type EquipmentPlacement } from '@/components/map';
 import { TerrainOverlay, SolarOverlay, WindOverlay, ExclusionOverlay, OptimalOverlay, type OverlayType } from '@/components/map/overlays';
 import { ConstraintsSidebar, FinancialConstraints, EnergyConstraints, LandConstraints, TechnicalConstraints, TimelineConstraints } from '@/components/constraints';
@@ -15,9 +16,29 @@ import { AgentConsentModal } from '@/components/agent/agent-consent-modal';
 import { Button } from '@/components/ui/button';
 import { calculateAreaWithUnits, formatArea, calculateCentroid } from '@/lib/geo';
 import { usePlanStore } from '@/stores/plan-store';
-import { fetchSiteAnalysis } from '@/lib/site-analysis';
+import { useAuth } from '@/lib/auth0-provider';
+import { fetchSiteAnalysis, type LiveSiteAnalysis } from '@/lib/site-analysis';
+import { formatINR } from '@/lib/utils';
 import { useConstraintsValidation } from '@/hooks/use-constraints-validation';
 import type { FinancingType, EnergyGoal, GridConnection, Technology, MaintenanceCapacity, Timeline } from '@/types/plan';
+
+interface AnalysisSnapshot {
+  systemSizeKw: number;
+  annualProductionKwh: number;
+  totalCost: number;
+  netCost: number;
+  paybackYears: number;
+  annualSavings: number;
+  co2OffsetTons: number;
+  roi25Year: number;
+  incentives: Array<{ name: string; amount: number; description: string }>;
+  areaAcres?: number;
+  weather?: LiveSiteAnalysis['weather'];
+  irradiance?: LiveSiteAnalysis['irradiance'];
+  utilityTariff?: LiveSiteAnalysis['utilityTariff'];
+  roof?: LiveSiteAnalysis['roof'];
+  dataQuality?: 'live' | 'fallback';
+}
 
 const MapControls = nextDynamic(
   () => import('@/components/map/map-internals').then((mod) => mod.MapControls),
@@ -86,8 +107,8 @@ export default function AreaSelectPage() {
   const [currentPhase, setCurrentPhase] = useState<AnalysisPhase>('data-collection');
   const [agentMessages, setAgentMessages] = useState<AgentMessageData[]>([]);
   const [mapWidth, setMapWidth] = useState('100%');
-  const [mapCenter, setMapCenter] = useState<[number, number]>([29.654, -97.991]);
-  const [mapZoom, setMapZoom] = useState(12);
+  const [mapCenter, setMapCenter] = useState<[number, number]>([20.5937, 78.9629]);
+  const [mapZoom, setMapZoom] = useState(5);
 
   const [visibleOverlays, setVisibleOverlays] = useState<Set<OverlayType>>(new Set());
   const [equipmentPlacements, setEquipmentPlacements] = useState<EquipmentPlacement[]>([]);
@@ -105,21 +126,31 @@ export default function AreaSelectPage() {
   const [analysisProgress, setAnalysisProgress] = useState(0);
   const [isTransitioningTo3D, setIsTransitioningTo3D] = useState(false);
   const [roofImageUrl, setRoofImageUrl] = useState<string | null>(null);
-  const [tariffInfo, setTariffInfo] = useState<{ ratePerKwh: number; currency: string; regionLabel: string } | null>(null);
+  const [tariffInfo, setTariffInfo] = useState<{
+    ratePerKwh: number;
+    currency: string;
+    regionLabel: string;
+    source?: string;
+  } | null>(null);
   const [liveAnalysisMetrics, setLiveAnalysisMetrics] = useState({
     solarPotentialKwhPerKwYr: 0,
     windSpeedMph: 0,
     systemSizeKw: 0,
     annualOutputMwh: 0,
   });
+  const analysisRunIdRef = useRef(0);
+  const lastAnalysisRef = useRef<AnalysisSnapshot | null>(null);
   // -------------------------------
 
+  const { user } = useAuth();
   const { draftConstraints, updateDraftConstraints, addPlan, setDraftArea } = usePlanStore();
 
-  const budget: [number, number] = [
-    draftConstraints?.budget?.min ?? 50000,
-    draftConstraints?.budget?.max ?? 150000,
-  ];
+  const budgetMin = draftConstraints?.budget?.min ?? 50000;
+  const budgetMax = draftConstraints?.budget?.max ?? 150000;
+  const budget = useMemo<[number, number]>(
+    () => [budgetMin, budgetMax],
+    [budgetMin, budgetMax]
+  );
   const financing: FinancingType = draftConstraints?.budget?.financing ?? 'undecided';
   const paybackPriority: number = draftConstraints?.budget?.paybackPriority ?? 50;
 
@@ -190,8 +221,14 @@ export default function AreaSelectPage() {
     });
   }, [primaryGoal, targetProduction, updateDraftConstraints]);
 
-  const existingStructures: string[] = draftConstraints?.land?.existingStructures ?? [];
-  const currentUse: string[] = draftConstraints?.land?.currentUse ?? [];
+  const existingStructures = useMemo<string[]>(
+    () => draftConstraints?.land?.existingStructures ?? [],
+    [draftConstraints?.land?.existingStructures]
+  );
+  const currentUse = useMemo<string[]>(
+    () => draftConstraints?.land?.currentUse ?? [],
+    [draftConstraints?.land?.currentUse]
+  );
 
   const handleStructuresChange = useCallback((value: string[]) => {
     updateDraftConstraints({
@@ -213,7 +250,10 @@ export default function AreaSelectPage() {
     });
   }, [existingStructures, draftConstraints?.land?.exclusionZones, updateDraftConstraints]);
 
-  const technologies: Technology[] = draftConstraints?.technical?.technologies ?? ['solar'];
+  const technologies = useMemo<Technology[]>(
+    () => draftConstraints?.technical?.technologies ?? ['solar'],
+    [draftConstraints?.technical?.technologies]
+  );
   const aestheticConcern: number = draftConstraints?.technical?.aestheticConcern ?? 25;
   const maintenanceCapacity: MaintenanceCapacity = draftConstraints?.technical?.maintenanceCapacity ?? 'mixed';
 
@@ -480,265 +520,13 @@ export default function AreaSelectPage() {
     setZoneLabels([]);
   }, []);
 
-  const runAnalysis = useCallback(async () => {
-    setIsAnalyzing(true);
-    setAgentMessages([]);
-    setCurrentPhase('data-collection');
-    setAnalysisProgress(0);
-    clearAllOverlays();
-    clearEquipment();
-
-    const delay = (ms: number) => new Promise(r => setTimeout(r, ms));
-    const liveMetrics = await getAnalysisValues();
-    const solarPotential = liveMetrics.annualProductionKwh && liveMetrics.systemSizeKw
-      ? liveMetrics.annualProductionKwh / liveMetrics.systemSizeKw
-      : 0;
-    const windSpeedMph = (liveMetrics.weather?.windSpeedMph ?? 0) || (liveMetrics.areaAcres ? 8.4 : 0);
-
-    setLiveAnalysisMetrics({
-      solarPotentialKwhPerKwYr: solarPotential,
-      windSpeedMph: windSpeedMph,
-      systemSizeKw: liveMetrics.systemSizeKw || 0,
-      annualOutputMwh: liveMetrics.annualProductionKwh ? Math.round(liveMetrics.annualProductionKwh / 1000) : 0,
-    });
-
-    const thinkThenComplete = async (
-      thinkingText: string,
-      completedText: string,
-      type: AgentMessageType,
-      resolvedType: AgentMessageType,
-      thinkDuration: number,
-      options?: { detail?: string; value?: string | number }
-    ) => {
-      const id = addAgentMessage(type, thinkingText, { status: 'active' });
-      await delay(thinkDuration);
-      updateAgentMessage(id, {
-        status: 'completed',
-        text: completedText,
-        resolvedType,
-        ...options
-      });
-    };
-
-    addAgentMessage('thinking', 'Initializing analysis agent', { status: 'active' });
-    await delay(600);
-    setAgentMessages(prev => prev.map((m, i) => i === 0 ? { ...m, status: 'completed' as const, text: 'Analysis agent initialized' } : m));
-
-    await thinkThenComplete(
-      'Querying satellite imagery APIs...',
-      'Loaded high-resolution satellite imagery',
-      'data',
-      'success',
-      1200,
-      { detail: 'Source: Sentinel-2 L2A, 10m resolution' }
-    );
-
-    await thinkThenComplete(
-      'Processing terrain elevation data...',
-      'Terrain analysis complete',
-      'search',
-      'success',
-      1000,
-      { detail: 'Elevation range: 342-385ft, Avg slope: 3.2°' }
-    );
-    showOverlay('terrain');
-
-    await thinkThenComplete(
-      'Fetching 10-year weather history from NOAA...',
-      'Weather data integrated',
-      'data',
-      'success',
-      1400,
-      { detail: 'Annual avg: 4.2 kWh/m²/day solar, 8.3 mph wind' }
-    );
-
-    addAgentMessage('success', 'Data collection complete', {
-      value: '3 data sources integrated'
-    });
-    setAnalysisProgress(0.2);
-
-    setCurrentPhase('constraint-integration');
-    await delay(400);
-
-    await thinkThenComplete(
-      'Analyzing budget parameters...',
-      'Budget constraints applied',
-      'processing',
-      'success',
-      900,
-      { value: `₹${budget[0].toLocaleString('en-IN')} - ₹${budget[1].toLocaleString('en-IN')}` }
-    );
-
-    await thinkThenComplete(
-      'Mapping property boundaries and setbacks...',
-      'Exclusion zones identified',
-      'search',
-      'success',
-      1100,
-      { detail: '15ft property setback, utility easement detected' }
-    );
-    showOverlay('exclusion');
-
-    const goalLabels: Record<string, string> = {
-      'offset': 'Full energy offset',
-      'maximize': 'Maximum production',
-      'minimize': 'Cost minimization',
-    };
-    addAgentMessage('info', `Energy goal: ${goalLabels[primaryGoal] || primaryGoal}`);
-    await delay(400);
-
-    addAgentMessage('success', 'Constraints validated', {
-      detail: 'All parameters within acceptable ranges'
-    });
-    setAnalysisProgress(0.4);
-
-    setCurrentPhase('technology-optimization');
-    await delay(400);
-
-    await thinkThenComplete(
-      'Running solar irradiance simulation...',
-      'Solar potential mapped',
-      'analysis',
-      'success',
-      1300,
-      { value: `${Math.round(liveMetrics.annualProductionKwh / Math.max(liveMetrics.systemSizeKw || 1, 1)).toLocaleString()} kWh/kW/year potential` }
-    );
-    showOverlay('solar');
-
-    await thinkThenComplete(
-      'Evaluating panel configurations...',
-      'Optimal panel selected',
-      'processing',
-      'insight',
-      1000,
-      { detail: 'SunPower M440 Bifacial - best efficiency for your conditions' }
-    );
-
-    if (technologies.includes('wind')) {
-      await thinkThenComplete(
-        'Analyzing wind patterns and turbulence...',
-        'Wind assessment complete',
-        'analysis',
-        'success',
-        1100,
-        { value: '12 mph average', detail: 'Suitable for micro-turbine installation' }
-      );
-      showOverlay('wind');
-    }
-
-    addAgentMessage('success', 'Technology stack optimized');
-    setAnalysisProgress(0.6);
-
-    setCurrentPhase('system-design');
-    await delay(400);
-
-    hideOverlay('terrain');
-    hideOverlay('solar');
-    hideOverlay('wind');
-
-    await thinkThenComplete(
-      'Computing optimal equipment placement...',
-      'Layout algorithm complete',
-      'processing',
-      'success',
-      1200
-    );
-
-    showOverlay('optimal');
-
-    if (prospectedArea) {
-      const labels = generateZoneLabels(prospectedArea);
-      setZoneLabels(labels);
-    }
-
-    await thinkThenComplete(
-      'Calculating solar panel orientation...',
-      'Panel orientation optimized',
-      'calculation',
-      'insight',
-      1000,
-      { value: '32° tilt, 180° azimuth', detail: 'Maximizes annual energy capture' }
-    );
-
-    addAgentMessage('info', '2 optimal zones identified for installation', {
-      detail: 'Zone A: Primary array (35 kW) | Zone B: Secondary (10 kW)'
-    });
-
-    if (prospectedArea) {
-      const placements = generateEquipmentPlacements(prospectedArea);
-      setEquipmentPlacements(placements);
-      setShowEquipment(true);
-    }
-    await delay(600);
-
-    addAgentMessage('success', 'System design finalized', {
-      value: `${Math.round(liveMetrics.systemSizeKw || 0).toLocaleString()} kW total capacity`
-    });
-    setAnalysisProgress(0.8);
-
-    setCurrentPhase('financial-modeling');
-    await delay(400);
-
-    await thinkThenComplete(
-      'Calculating equipment and installation costs...',
-      'Cost model complete',
-      'calculation',
-      'success',
-      1100,
-      { value: `₹${Math.round((budget[0] + budget[1]) / 2).toLocaleString('en-IN')} estimated` }
-    );
-
-    await thinkThenComplete(
-      'Applying incentives and tax credits...',
-      'Federal ITC applied',
-      'calculation',
-      'insight',
-      900,
-      { value: '30% tax credit', detail: '$27,000+ in federal incentives' }
-    );
-
-    addAgentMessage('result', 'Estimated annual production', {
-      value: `${Math.round(liveMetrics.annualProductionKwh || 0).toLocaleString()} kWh/year`,
-      detail: 'Based on local solar irradiance and system efficiency'
-    });
-    await delay(500);
-
-    addAgentMessage('result', 'Projected payback period', {
-      value: '6.8 years',
-      detail: 'Accounting for utility rate increases and degradation'
-    });
-    await delay(500);
-
-    addAgentMessage('result', '25-year net savings', {
-      value: '₹1,47,200',
-      detail: 'After system costs and maintenance'
-    });
-    setAnalysisProgress(1.0);
-
-    setCurrentPhase('complete');
-    // Add verification prompt with clickable button
-    const verifyMsgId = `msg-verify-${Date.now()}`;
-    setAgentMessages(prev => [...prev, {
-      id: verifyMsgId,
-      type: 'action',
-      text: 'Ready to verify your plan?',
-      timestamp: new Date(),
-      status: 'completed',
-      detail: 'Link your utility account for optimized savings estimates.',
-      onAction: () => setIsConsentModalOpen(true),
-      actionLabel: 'Verify with Utility Data'
-    }]);
-
-    setIsAnalyzing(false);
-  }, [addAgentMessage, updateAgentMessage, budget, primaryGoal, technologies, showOverlay, hideOverlay, clearAllOverlays, clearEquipment, prospectedArea, generateEquipmentPlacements, generateZoneLabels]);
-
-
-
-
-
   const summaryMessageRef = useRef<string | null>(null);
 
-  const getAnalysisValues = useCallback(async () => {
+  const getAnalysisValues = useCallback(async (forceRefresh = false): Promise<AnalysisSnapshot> => {
+    if (!forceRefresh && lastAnalysisRef.current) {
+      return lastAnalysisRef.current;
+    }
+
     if (!prospectedArea || prospectedArea.length < 3) {
       return {
         systemSizeKw: 0,
@@ -748,6 +536,8 @@ export default function AreaSelectPage() {
         paybackYears: 0,
         annualSavings: 0,
         co2OffsetTons: 0,
+        roi25Year: 0,
+        incentives: [],
       };
     }
 
@@ -756,25 +546,24 @@ export default function AreaSelectPage() {
       const estimate = await fetchSiteAnalysis(
         prospectedArea.map((p) => ({ lat: p.lat, lng: p.lng })),
         {
-          budget: draftConstraints?.budget,
-          energy: draftConstraints?.energy,
-          technical: draftConstraints?.technical,
+          budget: { min: budget[0], max: budget[1], financing, paybackPriority },
+          energy: { primaryGoal, targetProduction, gridConnection },
+          technical: { technologies, aestheticConcern, maintenanceCapacity },
         }
       );
 
-      if (estimate.rooftopImage) {
-        setRoofImageUrl(estimate.rooftopImage);
-      }
+      setRoofImageUrl(estimate.rooftopImage ?? null);
 
       if (estimate.utilityTariff) {
         setTariffInfo({
           ratePerKwh: estimate.utilityTariff.ratePerKwh,
           currency: estimate.utilityTariff.currency,
           regionLabel: estimate.utilityTariff.regionLabel,
+          source: estimate.utilityTariff.source,
         });
       }
 
-      return {
+      const snapshot: AnalysisSnapshot = {
         systemSizeKw: estimate.systemSizeKw,
         annualProductionKwh: estimate.annualProductionKwh,
         totalCost: estimate.totalCost,
@@ -782,12 +571,20 @@ export default function AreaSelectPage() {
         paybackYears: estimate.paybackYears,
         annualSavings: estimate.annualSavings,
         co2OffsetTons: estimate.co2OffsetTons,
+        roi25Year: estimate.roi25Year,
+        incentives: estimate.incentives ?? [],
         areaAcres: areaData.acres,
         weather: estimate.weather,
+        irradiance: estimate.irradiance,
+        utilityTariff: estimate.utilityTariff,
         roof: estimate.roof,
+        dataQuality: estimate.metadata?.dataQuality,
       };
+      lastAnalysisRef.current = snapshot;
+      return snapshot;
     } catch (error) {
       console.error('Failed to fetch live site analysis', error);
+      toast.error('Live site analysis failed. Please check your connection and try again.');
       return {
         systemSizeKw: 0,
         annualProductionKwh: 0,
@@ -796,9 +593,393 @@ export default function AreaSelectPage() {
         paybackYears: 0,
         annualSavings: 0,
         co2OffsetTons: 0,
+        roi25Year: 0,
+        incentives: [],
       };
     }
-  }, [prospectedArea, draftConstraints]);
+  }, [
+    prospectedArea,
+    budget,
+    financing,
+    paybackPriority,
+    primaryGoal,
+    targetProduction,
+    gridConnection,
+    technologies,
+    aestheticConcern,
+    maintenanceCapacity,
+  ]);
+
+  const runAnalysis = useCallback(async () => {
+    const runId = ++analysisRunIdRef.current;
+    const isCancelled = () => analysisRunIdRef.current !== runId;
+
+    setIsAnalyzing(true);
+    setAgentMessages([]);
+    setCurrentPhase('data-collection');
+    setAnalysisProgress(0);
+    setHasAgentConsent(false);
+    lastAnalysisRef.current = null;
+    clearAllOverlays();
+    clearEquipment();
+
+    const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const liveMetrics = await getAnalysisValues(true);
+    if (isCancelled()) return;
+
+    const solarPotential =
+      liveMetrics.annualProductionKwh && liveMetrics.systemSizeKw
+        ? liveMetrics.annualProductionKwh / liveMetrics.systemSizeKw
+        : 0;
+    const windSpeedMph = liveMetrics.weather?.windSpeedMph ?? 0;
+
+    setLiveAnalysisMetrics({
+      solarPotentialKwhPerKwYr: solarPotential,
+      windSpeedMph,
+      systemSizeKw: liveMetrics.systemSizeKw || 0,
+      annualOutputMwh: liveMetrics.annualProductionKwh
+        ? Math.round(liveMetrics.annualProductionKwh / 1000)
+        : 0,
+    });
+
+    const thinkThenComplete = async (
+      thinkingText: string,
+      completedText: string,
+      type: AgentMessageType,
+      resolvedType: AgentMessageType,
+      thinkDuration: number,
+      options?: { detail?: string; value?: string | number }
+    ): Promise<boolean> => {
+      if (isCancelled()) return false;
+      const id = addAgentMessage(type, thinkingText, { status: 'active' });
+      await delay(thinkDuration);
+      if (isCancelled()) return false;
+      updateAgentMessage(id, {
+        status: 'completed',
+        text: completedText,
+        resolvedType,
+        ...options,
+      });
+      return true;
+    };
+
+    const initMsgId = addAgentMessage('thinking', 'Initializing analysis agent', { status: 'active' });
+    await delay(500);
+    if (isCancelled()) return;
+    updateAgentMessage(initMsgId, { status: 'completed', text: 'Analysis agent initialized' });
+
+    if (
+      !(await thinkThenComplete(
+        'Analyzing polygon geometry & satellite source...',
+        'Site boundary analyzed',
+        'data',
+        'success',
+        800,
+        {
+          detail: liveMetrics.roof?.extractionSource || 'Geodesic polygon calculation',
+          value: liveMetrics.areaAcres ? formatArea(liveMetrics.areaAcres) : undefined,
+        }
+      ))
+    ) {
+      return;
+    }
+
+    if (
+      !(await thinkThenComplete(
+        'Processing terrain elevation data...',
+        'Terrain model ready',
+        'search',
+        'success',
+        700,
+        { detail: 'Source: Open-Meteo Elevation API (20×20 grid)' }
+      ))
+    ) {
+      return;
+    }
+    showOverlay('terrain');
+
+    if (
+      !(await thinkThenComplete(
+        'Fetching live weather & solar irradiance...',
+        liveMetrics.dataQuality === 'live'
+          ? 'Live weather data integrated'
+          : 'Regional weather estimate loaded',
+        'data',
+        'success',
+        900,
+        {
+          detail: `${liveMetrics.irradiance?.peakSunHours?.toFixed(2) ?? '5.10'} kWh/m²/day peak sun hours, ${windSpeedMph.toFixed(1)} mph wind`,
+        }
+      ))
+    ) {
+      return;
+    }
+
+    addAgentMessage('success', 'Data collection complete', {
+      value: liveMetrics.utilityTariff
+        ? `Tariff: ${liveMetrics.utilityTariff.currency} ${liveMetrics.utilityTariff.ratePerKwh.toFixed(3)}/kWh`
+        : 'Site data integrated',
+    });
+    setAnalysisProgress(0.2);
+
+    setCurrentPhase('constraint-integration');
+    await delay(300);
+    if (isCancelled()) return;
+
+    if (
+      !(await thinkThenComplete(
+        'Analyzing budget parameters...',
+        'Budget constraints applied',
+        'processing',
+        'success',
+        700,
+        { value: `₹${budget[0].toLocaleString('en-IN')} - ₹${budget[1].toLocaleString('en-IN')}` }
+      ))
+    ) {
+      return;
+    }
+
+    if (
+      !(await thinkThenComplete(
+        'Mapping property boundaries and setbacks...',
+        'Setback zones identified',
+        'search',
+        'success',
+        700,
+        { detail: `Roof/land suitability: ${liveMetrics.roof?.suitability ?? 80}%` }
+      ))
+    ) {
+      return;
+    }
+    showOverlay('exclusion');
+
+    const goalLabels: Record<EnergyGoal, string> = {
+      offset: 'Full energy offset',
+      income: 'Generate revenue',
+      independence: 'Energy independence',
+      environmental: 'Maximize CO₂ reduction',
+    };
+    addAgentMessage('info', `Energy goal: ${goalLabels[primaryGoal]}`);
+    await delay(300);
+    if (isCancelled()) return;
+
+    addAgentMessage('success', 'Constraints validated', {
+      detail: 'All parameters within acceptable ranges',
+    });
+    setAnalysisProgress(0.4);
+
+    setCurrentPhase('technology-optimization');
+    await delay(300);
+    if (isCancelled()) return;
+
+    if (
+      !(await thinkThenComplete(
+        'Running solar irradiance simulation...',
+        'Solar potential mapped',
+        'analysis',
+        'success',
+        900,
+        { value: `${Math.round(solarPotential).toLocaleString('en-IN')} kWh/kW/year potential` }
+      ))
+    ) {
+      return;
+    }
+    showOverlay('solar');
+
+    if (
+      !(await thinkThenComplete(
+        'Evaluating panel configurations...',
+        'Optimal panel count estimated',
+        'processing',
+        'insight',
+        700,
+        {
+          detail: `${liveMetrics.roof?.panelCount ?? 0} × 440W high-efficiency mono PERC panels`,
+        }
+      ))
+    ) {
+      return;
+    }
+
+    if (technologies.includes('wind')) {
+      if (
+        !(await thinkThenComplete(
+          'Analyzing wind speed potential...',
+          'Wind assessment complete',
+          'analysis',
+          'success',
+          800,
+          {
+            value: `${windSpeedMph.toFixed(1)} mph average`,
+            detail:
+              windSpeedMph >= 10
+                ? 'Favorable wind speed for hybrid micro-turbine'
+                : 'Moderate wind resource; solar remains primary driver',
+          }
+        ))
+      ) {
+        return;
+      }
+      showOverlay('wind');
+    }
+
+    addAgentMessage('success', 'Technology stack optimized');
+    setAnalysisProgress(0.6);
+
+    setCurrentPhase('system-design');
+    await delay(300);
+    if (isCancelled()) return;
+
+    hideOverlay('terrain');
+    hideOverlay('solar');
+    hideOverlay('wind');
+
+    if (
+      !(await thinkThenComplete(
+        'Computing optimal equipment placement...',
+        'Layout algorithm complete',
+        'processing',
+        'success',
+        800
+      ))
+    ) {
+      return;
+    }
+
+    showOverlay('optimal');
+
+    if (prospectedArea) {
+      const labels = generateZoneLabels(prospectedArea);
+      setZoneLabels(labels);
+    }
+
+    const optimalTilt = Math.round(Math.abs(prospectedArea?.[0]?.lat ?? 20));
+    const optimalAzimuth = (prospectedArea?.[0]?.lat ?? 20) >= 0 ? '180° (South)' : '0° (North)';
+
+    if (
+      !(await thinkThenComplete(
+        'Calculating solar panel orientation...',
+        'Panel orientation optimized',
+        'calculation',
+        'insight',
+        700,
+        {
+          value: `${Math.max(optimalTilt, 10)}° tilt, ${optimalAzimuth}`,
+          detail: 'Matched to site latitude for peak annual capture',
+        }
+      ))
+    ) {
+      return;
+    }
+
+    const primaryKw = (liveMetrics.systemSizeKw * 0.78).toFixed(1);
+    const secondaryKw = (liveMetrics.systemSizeKw * 0.22).toFixed(1);
+    addAgentMessage('info', '2 optimal zones identified for installation', {
+      detail: `Zone A: Primary array (${primaryKw} kW) | Zone B: Secondary (${secondaryKw} kW)`,
+    });
+
+    if (prospectedArea) {
+      const placements = generateEquipmentPlacements(prospectedArea);
+      setEquipmentPlacements(placements);
+      setShowEquipment(true);
+    }
+    await delay(500);
+    if (isCancelled()) return;
+
+    addAgentMessage('success', 'System design finalized', {
+      value: `${liveMetrics.systemSizeKw.toLocaleString('en-IN', { maximumFractionDigits: 1 })} kW total capacity`,
+    });
+    setAnalysisProgress(0.8);
+
+    setCurrentPhase('financial-modeling');
+    await delay(300);
+    if (isCancelled()) return;
+
+    if (
+      !(await thinkThenComplete(
+        'Calculating equipment and installation costs...',
+        'Cost model complete',
+        'calculation',
+        'success',
+        800,
+        { value: `${formatINR(liveMetrics.totalCost)} gross estimated` }
+      ))
+    ) {
+      return;
+    }
+
+    const totalSubsidy = liveMetrics.incentives.reduce((sum, i) => sum + i.amount, 0);
+    const firstIncentive = liveMetrics.incentives[0];
+    if (
+      !(await thinkThenComplete(
+        'Applying incentives and subsidies...',
+        firstIncentive?.name || 'Incentives applied',
+        'calculation',
+        'insight',
+        700,
+        {
+          value: `${formatINR(totalSubsidy)} saved`,
+          detail: firstIncentive?.description || 'Estimated renewable capital incentives',
+        }
+      ))
+    ) {
+      return;
+    }
+
+    const netSavings25Yr = liveMetrics.annualSavings * 25 - liveMetrics.netCost;
+
+    addAgentMessage('result', 'Estimated annual production', {
+      value: `${Math.round(liveMetrics.annualProductionKwh).toLocaleString('en-IN')} kWh/year`,
+      detail: 'Based on Open-Meteo solar irradiance and performance ratio',
+    });
+    await delay(400);
+    if (isCancelled()) return;
+
+    addAgentMessage('result', 'Projected payback period', {
+      value: `${liveMetrics.paybackYears.toFixed(1)} years`,
+      detail: `25-year ROI: ${liveMetrics.roi25Year.toFixed(0)}%`,
+    });
+    await delay(400);
+    if (isCancelled()) return;
+
+    addAgentMessage('result', '25-year net savings', {
+      value: formatINR(netSavings25Yr),
+      detail: 'Estimated cumulative savings minus net installed cost',
+    });
+    setAnalysisProgress(1.0);
+
+    setCurrentPhase('complete');
+    const verifyMsgId = `msg-verify-${Date.now()}`;
+    setAgentMessages((prev) => [
+      ...prev,
+      {
+        id: verifyMsgId,
+        type: 'action',
+        text: 'Ready to optimize with utility consent?',
+        timestamp: new Date(),
+        status: 'completed',
+        detail: 'Run time-of-use dispatch optimization using the scoped agent endpoint.',
+        onAction: () => setIsConsentModalOpen(true),
+        actionLabel: 'Optimize with Utility Scope',
+      },
+    ]);
+
+    setIsAnalyzing(false);
+  }, [
+    addAgentMessage,
+    updateAgentMessage,
+    getAnalysisValues,
+    budget,
+    primaryGoal,
+    technologies,
+    showOverlay,
+    hideOverlay,
+    clearAllOverlays,
+    clearEquipment,
+    prospectedArea,
+    generateEquipmentPlacements,
+    generateZoneLabels,
+  ]);
 
   const addSummaryMessage = useCallback(async () => {
     const estimate = await getAnalysisValues();
@@ -822,7 +1003,7 @@ export default function AreaSelectPage() {
         isSaving: false,
       },
     };
-    setAgentMessages(prev => [...prev, message]);
+    setAgentMessages((prev) => [...prev, message]);
   }, [getAnalysisValues]);
 
   const handleAnalyze = useCallback(() => {
@@ -849,15 +1030,17 @@ export default function AreaSelectPage() {
   }, [runAnalysis]);
 
   const handleStopAnalysis = useCallback(() => {
+    analysisRunIdRef.current += 1;
     setIsAnalyzing(false);
     setShow3DView(false);
     setIsTransitioningTo3D(false);
     setAnalysisProgress(0);
-    setIsAgentSidebarOpen(false); // Close agent sidebar
+    setIsAgentSidebarOpen(false);
     addAgentMessage('error', 'Analysis stopped by user');
   }, [addAgentMessage]);
 
   const handleBackToConstraints = useCallback(() => {
+    analysisRunIdRef.current += 1;
     setIsAgentSidebarOpen(false);
     setShow3DView(false);
     setIsTransitioningTo3D(false);
@@ -876,39 +1059,60 @@ export default function AreaSelectPage() {
   const handleSavePlan = useCallback(async () => {
     if (!prospectedArea) return;
 
-    // Consent now triggers automatically after analysis, no check needed here
-
     setIsSavingPlan(true);
 
     const analysisValues = await getAnalysisValues();
+    if (analysisValues.systemSizeKw <= 0) {
+      setIsSavingPlan(false);
+      toast.error('Cannot save plan without a valid analysis result.');
+      return;
+    }
+
     const centroid = calculateCentroid(prospectedArea);
     const areaData = calculateAreaWithUnits(prospectedArea);
 
     const newPlan = {
       id: `plan-${Date.now()}`,
-      userId: 'mock-user',
-      name: locationName || `Plan ${new Date().toLocaleDateString()}`,
+      userId: user?.sub ?? 'guest',
+      name: locationName || `Plan ${new Date().toLocaleDateString('en-IN')}`,
       status: 'complete' as const,
       createdAt: new Date(),
       updatedAt: new Date(),
       area: {
-        coordinates: prospectedArea.map(p => ({ lat: p.lat, lng: p.lng })),
+        coordinates: prospectedArea.map((p) => ({ lat: p.lat, lng: p.lng })),
         center: centroid,
         areaAcres: areaData.acres,
         address: locationName || undefined,
       },
-      constraints: draftConstraints ? {
-        budget: draftConstraints.budget!,
-        energy: draftConstraints.energy!,
-        land: draftConstraints.land || { exclusionZones: [], existingStructures: [], currentUse: [] },
-        technical: draftConstraints.technical!,
-        timeline: draftConstraints.timeline || 'exploring',
-      } : undefined,
+      constraints: {
+        budget: {
+          min: budget[0],
+          max: budget[1],
+          financing,
+          paybackPriority,
+        },
+        energy: {
+          primaryGoal,
+          targetProduction,
+          gridConnection,
+        },
+        land: {
+          exclusionZones: draftConstraints?.land?.exclusionZones ?? [],
+          existingStructures,
+          currentUse,
+        },
+        technical: {
+          technologies,
+          aestheticConcern,
+          maintenanceCapacity,
+        },
+        timeline,
+      },
       analysis: {
         systemSizeKw: analysisValues.systemSizeKw,
         annualProductionKwh: analysisValues.annualProductionKwh,
         co2OffsetTons: analysisValues.co2OffsetTons,
-        equipmentPlacements: equipmentPlacements.map(ep => ({
+        equipmentPlacements: equipmentPlacements.map((ep) => ({
           equipmentId: ep.id,
           position: ep.position,
           orientation: ep.details?.orientation,
@@ -919,115 +1123,155 @@ export default function AreaSelectPage() {
         netCostAfterIncentives: analysisValues.netCost,
         annualSavings: analysisValues.annualSavings,
         paybackYears: analysisValues.paybackYears,
-        roi25Year: analysisValues.annualSavings * 25 - analysisValues.netCost,
-        incentives: [
-          { name: 'Federal ITC', amount: analysisValues.totalCost * 0.3, description: '30% federal tax credit' },
-        ],
+        roi25Year:
+          analysisValues.roi25Year > 0
+            ? analysisValues.roi25Year
+            : Number(
+                (
+                  ((analysisValues.annualSavings * 25 - analysisValues.netCost) /
+                    Math.max(analysisValues.netCost, 1)) *
+                  100
+                ).toFixed(1)
+              ),
+        incentives: analysisValues.incentives,
       },
     };
 
-    await new Promise(resolve => setTimeout(resolve, 800));
+    await new Promise((resolve) => setTimeout(resolve, 400));
 
     addPlan(newPlan);
     setDraftArea(null);
+    toast.success('Plan saved!');
 
     setIsSavingPlan(false);
     router.push(`/overview/${newPlan.id}`);
-  }, [prospectedArea, getAnalysisValues, locationName, draftConstraints, equipmentPlacements, addPlan, setDraftArea, router]);
+  }, [
+    prospectedArea,
+    getAnalysisValues,
+    user?.sub,
+    locationName,
+    budget,
+    financing,
+    paybackPriority,
+    primaryGoal,
+    targetProduction,
+    gridConnection,
+    draftConstraints?.land?.exclusionZones,
+    existingStructures,
+    currentUse,
+    technologies,
+    aestheticConcern,
+    maintenanceCapacity,
+    timeline,
+    equipmentPlacements,
+    addPlan,
+    setDraftArea,
+    router,
+  ]);
 
   const handleAuthorizeAgent = useCallback((scopes: string[]) => {
     setIsConsentModalOpen(false);
-    // Remove the action message (verify button)
-    setAgentMessages(prev => prev.filter(m => m.type !== 'action'));
-
-    // Use the NATIVE Agent Chat UI for feedback
+    setAgentMessages((prev) => prev.filter((m) => m.type !== 'action'));
     setIsAgentSidebarOpen(true);
 
     const sequence = async () => {
-      const delay = (ms: number) => new Promise(r => setTimeout(r, ms));
+      const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const scopeLabel = scopes.join(', ');
 
-      // 1. Grant
-      addAgentMessage('success', 'Permission granted', { detail: 'Authorized read:utility_usage' });
-      await delay(800);
-
-      // 2. Connect
-      const id1 = addAgentMessage('thinking', 'Connecting to UtilityAPI...', { status: 'active' });
-      await delay(1200);
-      updateAgentMessage(id1, {
-        status: 'completed',
-        text: 'Connected to PG&E',
-        resolvedType: 'success',
-        detail: 'Secure connection established'
+      addAgentMessage('success', 'Scoped consent granted', {
+        detail: `Authorized: ${scopeLabel}`,
       });
+      await delay(500);
 
-      await delay(600);
+      const currentEstimate = await getAnalysisValues();
+      const id1 = addAgentMessage('thinking', 'Calling scoped optimization API...', { status: 'active' });
 
-      // 3. Fetch
-      const id2 = addAgentMessage('thinking', 'Verifying 12-month usage history...', { status: 'active' });
-      await delay(1500);
-      updateAgentMessage(id2, {
-        status: 'completed',
-        text: 'Usage data verified',
-        resolvedType: 'data',
-        value: '4.2 kWh Peak Alleviation',
-        detail: 'Actual usage is 15% lower than estimated'
-      });
+      try {
+        const res = await fetch('/api/agent/optimize', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Agent-Scope': scopes.join(' '),
+          },
+          body: JSON.stringify({
+            siteId: locationName || 'selected-site',
+            systemSizeKw: currentEstimate.systemSizeKw,
+            annualProductionKwh: currentEstimate.annualProductionKwh,
+            annualSavings: currentEstimate.annualSavings,
+            paybackYears: currentEstimate.paybackYears,
+            roi25Year: currentEstimate.roi25Year,
+          }),
+        });
 
-      await delay(600);
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          updateAgentMessage(id1, {
+            status: 'error',
+            resolvedType: 'error',
+            text: json?.message || 'Optimization request was denied',
+          });
+        } else {
+          const opt = json.data;
+          updateAgentMessage(id1, {
+            status: 'completed',
+            resolvedType: 'success',
+            text: 'Dispatch optimization complete',
+            value: `${opt.original_roi} → ${opt.optimized_roi} ROI`,
+            detail: `${opt.verified_data_source} · ${opt.alleviated_peak_kwh}`,
+          });
 
-      // 4. Update Plan Data (Simulated)
-      setHasAgentConsent(true);
-      addAgentMessage('success', 'Plan verified with utility data');
+          setHasAgentConsent(true);
+          if (Array.isArray(opt.insights) && opt.insights.length > 0) {
+            addAgentMessage('insight', 'Optimization recommendations', {
+              detail: opt.insights.join(' '),
+            });
+          }
+        }
+      } catch {
+        updateAgentMessage(id1, {
+          status: 'error',
+          resolvedType: 'error',
+          text: 'Could not reach optimization API',
+          detail: 'Showing baseline plan estimate instead.',
+        });
+      }
 
-      await delay(800);
-
-      // 5. Show Verified Summary using the current land estimate
-      const verifiedEstimate = await getAnalysisValues();
       const summaryId = `msg-summary-verified-${Date.now()}`;
-      const summaryMessage: AgentMessageData = {
-        id: summaryId,
-        type: 'summary',
-        text: 'Verified Energy Plan Summary',
-        timestamp: new Date(),
-        status: 'completed',
-        summaryData: {
-          systemSizeKw: verifiedEstimate.systemSizeKw,
-          annualProductionKwh: verifiedEstimate.annualProductionKwh,
-          totalCost: verifiedEstimate.totalCost,
-          netCost: verifiedEstimate.netCost,
-          paybackYears: verifiedEstimate.paybackYears,
-          annualSavings: verifiedEstimate.annualSavings,
-          co2OffsetTons: verifiedEstimate.co2OffsetTons,
-          isSaving: false,
+      setAgentMessages((prev) => [
+        ...prev,
+        {
+          id: summaryId,
+          type: 'summary',
+          text: 'Energy Plan Summary',
+          timestamp: new Date(),
+          status: 'completed',
+          summaryData: {
+            systemSizeKw: currentEstimate.systemSizeKw,
+            annualProductionKwh: currentEstimate.annualProductionKwh,
+            totalCost: currentEstimate.totalCost,
+            netCost: currentEstimate.netCost,
+            paybackYears: currentEstimate.paybackYears,
+            annualSavings: currentEstimate.annualSavings,
+            co2OffsetTons: currentEstimate.co2OffsetTons,
+            isSaving: false,
+          },
         },
-      };
-      setAgentMessages(prev => [...prev, summaryMessage]);
-
-      await delay(800);
-
-      // 6. Ready for Manual Save
-      addAgentMessage('info', 'Verification Complete', {
-        detail: 'You can now save your certified plan.',
-        status: 'completed'
-      });
-
-      // Auto-save REMOVED to allow user review
-      // handleSavePlan(true); 
+      ]);
     };
 
     sequence();
-  }, [addAgentMessage, updateAgentMessage, budget]);
+  }, [addAgentMessage, updateAgentMessage, getAnalysisValues, locationName]);
 
   const handleDenyAgent = useCallback(() => {
     setIsConsentModalOpen(false);
-    // Remove the action message (verify button)
-    setAgentMessages(prev => prev.filter(m => m.type !== 'action'));
-    addAgentMessage('error', 'Verification skipped', { detail: 'Showing estimated plan' });
-    // Show unverified summary instead of auto-saving
+    setAgentMessages((prev) => prev.filter((m) => m.type !== 'action'));
+    addAgentMessage('info', 'Optimization skipped', { detail: 'Showing baseline site estimate' });
     addSummaryMessage();
   }, [addAgentMessage, addSummaryMessage]);
 
   const handleStartOver = useCallback(() => {
+    analysisRunIdRef.current += 1;
+    lastAnalysisRef.current = null;
     setVisibleOverlays(new Set());
     setEquipmentPlacements([]);
     setShowEquipment(false);
@@ -1037,6 +1281,8 @@ export default function AreaSelectPage() {
     setIsAnalyzing(false);
     setProspectedArea(null);
     setLocationName(null);
+    setTariffInfo(null);
+    setRoofImageUrl(null);
     setIsAgentSidebarOpen(false);
     setShow3DView(false);
     setIsTransitioningTo3D(false);
@@ -1046,32 +1292,39 @@ export default function AreaSelectPage() {
 
   useEffect(() => {
     if (!prospectedArea || prospectedArea.length < 3) {
-      setLocationName(null);
       return;
     }
 
+    const controller = new AbortController();
     const centroid = calculateCentroid(prospectedArea);
-    setIsLoadingLocation(true);
+    const loadingTimer = setTimeout(() => setIsLoadingLocation(true), 0);
 
     fetch(
-      `https://nominatim.openstreetmap.org/reverse?lat=${centroid.lat}&lon=${centroid.lng}&format=json&zoom=14`
+      `https://nominatim.openstreetmap.org/reverse?lat=${centroid.lat}&lon=${centroid.lng}&format=json&zoom=14`,
+      { signal: controller.signal }
     )
       .then((res) => res.json())
       .then((data) => {
         if (data.display_name) {
           const parts = data.display_name.split(', ');
-          const shortName = parts.slice(0, 3).join(', ');
-          setLocationName(shortName);
+          setLocationName(parts.slice(0, 3).join(', '));
         } else {
           setLocationName(`${centroid.lat.toFixed(4)}, ${centroid.lng.toFixed(4)}`);
         }
       })
-      .catch(() => {
-        setLocationName(`${centroid.lat.toFixed(4)}, ${centroid.lng.toFixed(4)}`);
+      .catch((err) => {
+        if ((err as Error).name !== 'AbortError') {
+          setLocationName(`${centroid.lat.toFixed(4)}, ${centroid.lng.toFixed(4)}`);
+        }
       })
       .finally(() => {
         setIsLoadingLocation(false);
       });
+
+    return () => {
+      clearTimeout(loadingTimer);
+      controller.abort();
+    };
   }, [prospectedArea]);
 
   // REMOVED: Summary now shown by consent handlers, not auto-triggered
@@ -1099,9 +1352,9 @@ export default function AreaSelectPage() {
           map.flyTo(nextCenter, 15, { duration: 1.4 });
         },
         () => {
-          setMapCenter([29.654, -97.991]);
-          setMapZoom(12);
-          map.flyTo([29.654, -97.991], 12, { duration: 1.2 });
+          setMapCenter([20.5937, 78.9629]);
+          setMapZoom(5);
+          map.flyTo([20.5937, 78.9629], 5, { duration: 1.2 });
         },
         {
           enableHighAccuracy: true,
@@ -1117,6 +1370,10 @@ export default function AreaSelectPage() {
   }, []);
 
   const handleStartProspecting = useCallback(() => {
+    lastAnalysisRef.current = null;
+    setTariffInfo(null);
+    setRoofImageUrl(null);
+    setLocationName(null);
     setIsProspecting(true);
     setProspectedArea(null);
   }, []);
@@ -1289,21 +1546,36 @@ export default function AreaSelectPage() {
         />
       )}
 
-      {show3DView && roofImageUrl && (
-        <div className="absolute right-6 top-24 z-20 w-[320px] rounded-2xl border border-white/70 bg-background/80 p-3 shadow-2xl backdrop-blur-md">
+      {show3DView && (roofImageUrl || tariffInfo) && (
+        <div className="absolute right-4 lg:right-[444px] top-6 z-20 w-[260px] rounded-2xl border border-emerald-100/70 bg-background/85 p-3 shadow-xl backdrop-blur-md">
           <div className="mb-2 flex items-center justify-between">
             <div>
-              <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Rooftop imagery</p>
-              <p className="text-sm font-semibold">Satellite roof preview</p>
+              <p className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+                {roofImageUrl ? 'Rooftop imagery' : 'Site tariff'}
+              </p>
+              <p className="text-sm font-semibold">
+                {roofImageUrl ? 'Satellite roof preview' : 'Utility rate estimate'}
+              </p>
             </div>
             <Sparkles className="h-4 w-4 text-primary" />
           </div>
-          <img src={roofImageUrl} alt="Roof extraction preview" className="h-40 w-full rounded-xl object-cover border border-border" />
+          {roofImageUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={roofImageUrl}
+              alt="Satellite roof preview"
+              className="h-36 w-full rounded-xl object-cover border border-border mb-3"
+            />
+          )}
           {tariffInfo && (
-            <div className="mt-3 rounded-lg bg-emerald-50 p-2 text-xs text-emerald-900">
-              <div className="font-semibold">Live tariff</div>
-              <div>{tariffInfo.currency} {tariffInfo.ratePerKwh.toFixed(3)}/kWh</div>
-              <div className="opacity-80">{tariffInfo.regionLabel}</div>
+            <div className="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 p-2.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-0.5">
+              <div className="font-semibold">
+                {tariffInfo.currency} {tariffInfo.ratePerKwh.toFixed(3)}/kWh
+              </div>
+              <div className="opacity-80 truncate">{tariffInfo.regionLabel}</div>
+              {tariffInfo.source && (
+                <div className="text-[10px] opacity-65">{tariffInfo.source}</div>
+              )}
             </div>
           )}
         </div>
@@ -1467,6 +1739,12 @@ export default function AreaSelectPage() {
           onPrimaryGoalChange={handlePrimaryGoalChange}
           onTargetProductionChange={handleTargetProductionChange}
           onGridConnectionChange={handleGridConnectionChange}
+        />
+        <LandConstraints
+          existingStructures={existingStructures}
+          currentUse={currentUse}
+          onStructuresChange={handleStructuresChange}
+          onLandUseChange={handleLandUseChange}
         />
         <TechnicalConstraints
           technologies={technologies}

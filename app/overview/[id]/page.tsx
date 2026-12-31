@@ -1,11 +1,10 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useSyncExternalStore } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
+import { toast } from 'sonner';
 import {
-  ArrowLeft,
-  Leaf,
   MoreHorizontal,
   Download,
   Share2,
@@ -35,7 +34,6 @@ import {
 } from '@/components/ui/alert-dialog';
 import { PlanDetailPanel } from '@/components/overview';
 import { usePlanStore } from '@/stores/plan-store';
-import type { Plan } from '@/types/plan';
 
 const TerrainAnalysisScene = dynamic(
   () => import('@/components/3d/terrain-analysis-scene').then((mod) => mod.TerrainAnalysisScene),
@@ -47,39 +45,42 @@ const AnalysisOverlay = dynamic(
   { ssr: false }
 );
 
+function useStoreHydrated() {
+  return useSyncExternalStore(
+    (onStoreChange) => usePlanStore.persist.onFinishHydration(onStoreChange),
+    () => usePlanStore.persist.hasHydrated(),
+    () => false
+  );
+}
+
 export default function OverviewPage() {
   const router = useRouter();
   const params = useParams();
   const planId = params.id as string;
 
+  const hasHydrated = useStoreHydrated();
   const { plans, updatePlan, deletePlan } = usePlanStore();
-  const [plan, setPlan] = useState<Plan | null>(null);
+  const plan = useMemo(() => plans.find((p) => p.id === planId) ?? null, [plans, planId]);
+
   const [isEditingName, setIsEditingName] = useState(false);
   const [editedName, setEditedName] = useState('');
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
   useEffect(() => {
-    if (planId) {
-      const found = plans.find(p => p.id === planId);
-      if (found) {
-        setPlan(found);
-        setEditedName(found.name);
-      } else {
-        router.push('/home');
-      }
-    } else {
+    if (hasHydrated && !plan) {
       router.push('/home');
     }
-  }, [planId, plans, router]);
+  }, [hasHydrated, plan, router]);
 
   const handleStartEditName = useCallback(() => {
-    setIsEditingName(true);
     setEditedName(plan?.name || '');
+    setIsEditingName(true);
   }, [plan?.name]);
 
   const handleSaveName = useCallback(() => {
     if (plan && editedName.trim()) {
       updatePlan(plan.id, { name: editedName.trim() });
+      toast.success('Plan name updated');
     }
     setIsEditingName(false);
   }, [plan, editedName, updatePlan]);
@@ -89,30 +90,61 @@ export default function OverviewPage() {
     setEditedName(plan?.name || '');
   }, [plan?.name]);
 
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      handleSaveName();
-    } else if (e.key === 'Escape') {
-      handleCancelEditName();
-    }
-  }, [handleSaveName, handleCancelEditName]);
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        handleSaveName();
+      } else if (e.key === 'Escape') {
+        handleCancelEditName();
+      }
+    },
+    [handleSaveName, handleCancelEditName]
+  );
 
   const handleDelete = useCallback(() => {
     if (plan) {
       deletePlan(plan.id);
+      toast.success(`Deleted "${plan.name}"`);
       router.push('/home');
     }
   }, [plan, deletePlan, router]);
 
-  // ✅ FIXED (safe window usage)
-  const handleShare = useCallback(() => {
-    if (plan && typeof window !== "undefined") {
-      const url = `${window.location.origin}/overview/${plan.id}`;
-      navigator.clipboard.writeText(url);
+  const handleCopyLink = useCallback(async () => {
+    if (!plan || typeof window === 'undefined') return;
+    const url = `${window.location.origin}/overview/${plan.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success('Plan link copied to clipboard');
+    } catch {
+      toast.error('Could not copy link automatically');
     }
   }, [plan]);
 
-  if (!plan) {
+  const handleShare = useCallback(async () => {
+    if (!plan || typeof window === 'undefined') return;
+    const url = `${window.location.origin}/overview/${plan.id}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Solvix Plan — ${plan.name}`,
+          text: `Check out my renewable energy plan for ${plan.name}`,
+          url,
+        });
+        return;
+      } catch (err) {
+        if ((err as Error).name === 'AbortError') return;
+      }
+    }
+    await handleCopyLink();
+  }, [plan, handleCopyLink]);
+
+  const handleExportPdf = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      window.print();
+    }
+  }, []);
+
+  if (!hasHydrated || !plan) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-background">
         <div className="animate-pulse text-muted-foreground">Loading plan...</div>
@@ -120,11 +152,11 @@ export default function OverviewPage() {
     );
   }
 
-  const polygonCoords = plan.area.coordinates.map(c => ({ lat: c.lat, lng: c.lng }));
+  const polygonCoords = plan.area.coordinates.map((c) => ({ lat: c.lat, lng: c.lng }));
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-background flex flex-col lg:flex-row">
-      <div className="relative h-[40vh] lg:h-full lg:w-[60%] flex-shrink-0 bg-slate-50">
+    <div className="h-screen w-screen overflow-hidden bg-background flex flex-col lg:flex-row print-expand">
+      <div className="relative h-[40vh] lg:h-full lg:w-[60%] flex-shrink-0 bg-slate-50 print-hide">
         <TerrainAnalysisScene
           phase="complete"
           progress={1}
@@ -138,12 +170,23 @@ export default function OverviewPage() {
           progress={1}
           isAnalyzing={false}
           locationName={plan.area.address ? plan.area.address.split(',')[0] : 'Remote Location'}
+          metrics={{
+            systemSizeKw: plan.analysis?.systemSizeKw ?? 0,
+            annualOutputMwh: plan.analysis?.annualProductionKwh
+              ? Math.round(plan.analysis.annualProductionKwh / 1000)
+              : 0,
+            solarPotentialKwhPerKwYr:
+              plan.analysis?.systemSizeKw && plan.analysis?.annualProductionKwh
+                ? Math.round(plan.analysis.annualProductionKwh / plan.analysis.systemSizeKw)
+                : 0,
+            windSpeedMph: 8.4,
+          }}
           className="right-0"
           onBack={() => router.push('/home')}
         />
       </div>
 
-      <div className="flex-1 lg:w-[40%] flex flex-col border-l border-border overflow-hidden">
+      <div className="flex-1 lg:w-[40%] flex flex-col border-l border-border overflow-hidden print-expand">
         <header className="shrink-0 z-30 bg-background border-b border-border px-6 py-4">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -172,41 +215,44 @@ export default function OverviewPage() {
                   <h1 className="text-lg font-semibold text-foreground truncate">
                     {plan.name}
                   </h1>
-                  <Pencil className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+                  <Pencil className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity print-hide" />
                 </button>
               )}
             </div>
 
-            {/* ✅ FIXED HERE */}
-            <DropdownMenu>
-              <DropdownMenuTrigger>
-                <Button variant="ghost" size="icon" className="h-9 w-9">
-                  <MoreHorizontal className="h-5 w-5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem onClick={() => { }}>
-                  <Download className="h-4 w-4 mr-2" />
-                  Export as PDF
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={handleShare}>
-                  <Copy className="h-4 w-4 mr-2" />
-                  Copy Link
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => { }}>
-                  <Share2 className="h-4 w-4 mr-2" />
-                  Share
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => setShowDeleteDialog(true)}
-                  className="text-destructive focus:text-destructive"
+            <div className="print-hide">
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button variant="ghost" size="icon" className="h-9 w-9" aria-label="Plan options" />
+                  }
                 >
-                  <Trash2 className="h-4 w-4 mr-2" />
-                  Delete Plan
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  <MoreHorizontal className="h-5 w-5" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  <DropdownMenuItem onClick={handleExportPdf}>
+                    <Download className="h-4 w-4 mr-2" />
+                    Export as PDF
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={handleCopyLink}>
+                    <Copy className="h-4 w-4 mr-2" />
+                    Copy Link
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={handleShare}>
+                    <Share2 className="h-4 w-4 mr-2" />
+                    Share
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => setShowDeleteDialog(true)}
+                  >
+                    <Trash2 className="h-4 w-4 mr-2" />
+                    Delete Plan
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
 
           {plan.area.address && (
@@ -216,7 +262,7 @@ export default function OverviewPage() {
           )}
         </header>
 
-        <PlanDetailPanel plan={plan} className="flex-1" />
+        <PlanDetailPanel plan={plan} className="flex-1 print-expand" />
       </div>
 
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>

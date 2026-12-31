@@ -319,10 +319,13 @@ solvix/
 │   │   └── utility-tariff/
 │   │
 │   ├── area-select/
+│   ├── forgot-password/
 │   ├── home/
 │   ├── login/
 │   ├── overview/
+│   ├── privacy/
 │   ├── register/
+│   ├── terms/
 │   ├── layout.tsx
 │   └── page.tsx
 │
@@ -610,23 +613,24 @@ For production deployment:
 ### Implemented
 
 * [x] Landing page
-* [x] Authentication UI
-* [x] Dashboard
-* [x] Plan management
-* [x] Interactive map
-* [x] Land selection
-* [x] Constraint configuration
-* [x] Site analysis API
+* [x] Authentication UI (Supabase email/password, Auth0 Google OAuth with CSRF `state`, signed HTTP-only `Solvix_auth` cookie, password reset page)
+* [x] Privacy Policy & Terms of Service pages (`/privacy`, `/terms`)
+* [x] Dashboard with real plan metrics (no hardcoded card placeholders)
+* [x] Plan management (rename, copy link, share, print/export PDF, delete)
+* [x] Interactive map (global Nominatim search, CARTO/Esri/OpenTopoMap layers, India default view)
+* [x] Land selection with geodesic polygon area calculation
+* [x] Constraint configuration (Budget, Financing, Energy, Land Details, Technical, Timeline)
+* [x] Site analysis API (correct Open-Meteo peak sun hours & yield calculations, regional incentives)
 * [x] Weather & solar analysis
 * [x] Elevation analysis
 * [x] 3D terrain visualization
 * [x] Renewable placement visualization
-* [x] AI/agent analysis workflow
+* [x] AI/agent analysis workflow (cancellable runs, live calculated metrics, scoped optimization API)
 * [x] Analytics dashboard
-* [x] Production charts
-* [x] Financial charts
-* [x] Environmental analysis
-* [x] Utility tariff integration
+* [x] Production charts (deterministic seasonal & hourly profiles)
+* [x] Financial charts (subsidies, collapsible INR equipment breakdown, 25-year cash flow)
+* [x] Environmental analysis (EPA GHG equivalency factors)
+* [x] Utility tariff integration (accurate country/currency detection + INR conversion)
 * [x] Roof segmentation integration
 * [x] Responsive UI
 * [x] Animated interactions

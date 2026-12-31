@@ -1,3 +1,5 @@
+import L from 'leaflet';
+
 export type EquipmentType = 'solar-panel' | 'solar-array' | 'wind-turbine' | 'battery' | 'inverter' | 'meter';
 
 interface IconConfig {
@@ -164,8 +166,7 @@ export function createEquipmentIcon(type: EquipmentType) {
   if (typeof window === 'undefined') {
     return null;
   }
-  
-  const L = require('leaflet');
+
   const config = ICON_CONFIGS[type];
   const color = getColorForType(type);
   const svgFn = ICONS[type];

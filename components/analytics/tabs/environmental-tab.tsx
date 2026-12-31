@@ -157,14 +157,17 @@ function EquivalencyCard({ icon, value, unit, description, color, bgColor, delay
 }
 
 export function EnvironmentalTab({ plan, className }: EnvironmentalTabProps) {
-  const planAnalysis = plan?.analysis;
   const metrics = useMemo(() => {
     const annualCO2 = plan?.analysis?.co2OffsetTons ?? 0;
     const lifetimeCO2 = annualCO2 * 25;
-    const treesEquivalent = Math.round(annualCO2 * 132);
-    const carsOffRoad = Math.round(annualCO2 * 2.1);
-    const homesPowered = Math.round((plan?.analysis?.annualProductionKwh ?? 0) / 8500);
-    const gallonsGas = Math.round(annualCO2 * 1300);
+    // EPA Greenhouse Gas Equivalencies Calculator factors per metric ton CO2:
+    // - ~16.5 tree seedlings grown for 10 years
+    // - ~0.217 passenger vehicles driven for one year (1 vehicle ≈ 4.6 tCO2/yr)
+    // - ~112.5 gallons of gasoline consumed (8.887 kg CO2/gallon)
+    const treesEquivalent = Math.round(annualCO2 * 16.5);
+    const carsOffRoad = Math.round(annualCO2 * 0.217);
+    const homesPowered = Math.round((plan?.analysis?.annualProductionKwh ?? 0) / 10500);
+    const gallonsGas = Math.round(annualCO2 * 112.5);
 
     return {
       annualCO2,

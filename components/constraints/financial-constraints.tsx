@@ -44,7 +44,14 @@ export function FinancialConstraints({
       <div className="h-px bg-border/50 my-6" />
 
       <div className="space-y-2">
-        <label className="text-sm font-medium text-foreground">What's more important to you?</label>
+        <label className="text-sm font-medium text-foreground">Financing Preference</label>
+        <FinancingOptions value={financing} onChange={onFinancingChange} />
+      </div>
+
+      <div className="h-px bg-border/50 my-6" />
+
+      <div className="space-y-2">
+        <label className="text-sm font-medium text-foreground">What&apos;s more important to you?</label>
         <PaybackSlider value={paybackPriority} onChange={onPaybackPriorityChange} />
       </div>
     </ConstraintSection>

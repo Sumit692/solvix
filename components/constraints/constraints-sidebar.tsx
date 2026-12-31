@@ -49,7 +49,7 @@ export function ConstraintsSidebar({
           exit={{ x: '100%' }}
           transition={{ type: 'spring', damping: 30, stiffness: 300 }}
           className={cn(
-            'fixed right-0 top-0 z-50 flex h-full w-[420px] flex-col',
+            'fixed right-0 top-0 z-50 flex h-full w-full sm:w-[420px] flex-col',
             'bg-background border-l border-border shadow-2xl',
             'pointer-events-auto' 
           )}

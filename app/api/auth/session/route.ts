@@ -1,28 +1,21 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
+import { clearSessionCookie, getVerifiedSession, SESSION_COOKIE_NAME } from '@/lib/session';
 
 export async function GET() {
-    const cookieStore = await cookies();
-    const authCookie = cookieStore.get('Solvix_auth');
+  const cookieStore = await cookies();
+  const hasCookie = Boolean(cookieStore.get(SESSION_COOKIE_NAME)?.value);
+  const session = getVerifiedSession(cookieStore);
 
-    if (!authCookie) {
-        return NextResponse.json({ authenticated: false });
+  if (!session) {
+    if (hasCookie) {
+      clearSessionCookie(cookieStore);
     }
+    return NextResponse.json({ authenticated: false });
+  }
 
-    try {
-        const session = JSON.parse(authCookie.value);
-
-        // Check if session is expired
-        if (session.expiresAt && session.expiresAt < Date.now()) {
-            cookieStore.delete('Solvix_auth');
-            return NextResponse.json({ authenticated: false });
-        }
-
-        return NextResponse.json({
-            authenticated: true,
-            user: session.user,
-        });
-    } catch {
-        return NextResponse.json({ authenticated: false });
-    }
+  return NextResponse.json({
+    authenticated: true,
+    user: session.user,
+  });
 }

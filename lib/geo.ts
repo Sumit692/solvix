@@ -308,7 +308,7 @@ export function calculateAspect(
       // Calculate aspect using arctan2
       // Note: atan2(y, x) gives angle from positive x-axis
       // We need to convert to compass bearing (0° = North, clockwise)
-      let aspectRadians = Math.atan2(dzDy, -dzDx);
+      const aspectRadians = Math.atan2(dzDy, -dzDx);
       let aspectDegrees = aspectRadians * (180 / Math.PI);
 
       // Convert from mathematical angle to compass bearing

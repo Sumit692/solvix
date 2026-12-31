@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { motion } from "framer-motion"
 import { Eye, EyeOff, Mail, Lock } from "lucide-react"
 
@@ -14,12 +14,29 @@ import { Separator } from "@/components/ui/separator"
 import { AuthLayout } from "@/components/auth/auth-layout"
 import { useAuth } from "@/lib/auth0-provider"
 
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  oauth_not_configured:
+    "Google sign-in is not configured yet. Set AUTH0_DOMAIN, AUTH0_CLIENT_ID, and AUTH0_CLIENT_SECRET in your environment.",
+  session_not_configured:
+    "Server session signing is not configured. Set AUTH_SESSION_SECRET in your environment.",
+  oauth_failed: "Google sign-in was cancelled or failed. Please try again.",
+  no_code: "Authorization code was missing from the callback response.",
+  invalid_state: "Your sign-in session expired or could not be verified. Please try again.",
+  token_exchange_failed: "Unable to complete Google sign-in token exchange.",
+  userinfo_failed: "Unable to retrieve your Google account profile.",
+  callback_failed: "An unexpected error occurred during Google sign-in.",
+}
+
 export default function LoginClient() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const { login, isAuthenticated, isLoading: authLoading } = useAuth()
   const [showPassword, setShowPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const errorParam = searchParams.get("error")
+  const [error, setError] = useState<string | null>(
+    errorParam ? OAUTH_ERROR_MESSAGES[errorParam] || "Sign-in failed. Please try again." : null
+  )
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
 
@@ -45,21 +62,8 @@ export default function LoginClient() {
     }
   }
 
-  async function handleGoogleSignIn() {
-    // Redirect to Auth0 authorize endpoint for Google OAuth
-    const domain = process.env.NEXT_PUBLIC_AUTH0_DOMAIN;
-    const clientId = process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID;
-    const redirectUri = `${window.location.origin}/api/auth/callback`;
-
-    const authUrl = `https://${domain}/authorize?` + new URLSearchParams({
-      response_type: 'code',
-      client_id: clientId || '',
-      redirect_uri: redirectUri,
-      scope: 'openid profile email',
-      connection: 'google-oauth2',
-    }).toString();
-
-    window.location.href = authUrl;
+  function handleGoogleSignIn() {
+    window.location.href = "/api/auth/google?mode=login"
   }
 
   if (authLoading) {

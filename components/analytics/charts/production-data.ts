@@ -36,22 +36,21 @@ export function generateMonthlyProductionData(plan: Plan | null): MonthlyProduct
   return MONTHS.map((month, index) => {
     const seasonalFactor = SEASONAL_FACTORS[index];
     const baseProduction = monthlyAverage * seasonalFactor;
-    const variance = 0.95 + Math.random() * 0.10;
-    
+
     return {
       month,
       shortMonth: SHORT_MONTHS[index],
-      production: Math.round(baseProduction * variance),
+      production: Math.round(baseProduction),
       average: Math.round(monthlyAverage),
     };
   });
 }
 
 const HOURLY_FACTORS = [
-  0.00, 0.00, 0.00, 0.00, 0.00, 0.02,
-  0.10, 0.25, 0.45, 0.65, 0.82, 0.95,
-  1.00, 0.98, 0.90, 0.78, 0.60, 0.40,
-  0.20, 0.05, 0.00, 0.00, 0.00, 0.00
+  0.0, 0.0, 0.0, 0.0, 0.0, 0.02,
+  0.1, 0.25, 0.45, 0.65, 0.82, 0.95,
+  1.0, 0.98, 0.9, 0.78, 0.6, 0.4,
+  0.2, 0.05, 0.0, 0.0, 0.0, 0.0,
 ];
 
 export function generateHourlyProductionData(plan: Plan | null): HourlyProductionData[] {
@@ -61,12 +60,11 @@ export function generateHourlyProductionData(plan: Plan | null): HourlyProductio
   return Array.from({ length: 24 }, (_, hour) => {
     const factor = HOURLY_FACTORS[hour];
     const baseProduction = peakOutput * factor;
-    const variance = factor > 0 ? (0.92 + Math.random() * 0.16) : 1;
 
     return {
       hour,
       hourLabel: formatHourLabel(hour),
-      production: Math.round(baseProduction * variance * 100) / 100,
+      production: Math.round(baseProduction * 100) / 100,
       peak: peakOutput,
     };
   });

@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Separate Expo React Native app (has its own runtime & Reanimated worklets):
+    "mobile/**",
   ]),
 ]);
 

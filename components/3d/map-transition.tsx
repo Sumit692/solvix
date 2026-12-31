@@ -19,44 +19,47 @@ export function MapTo3DTransition({
   const [loadingText, setLoadingText] = useState('Initializing analysis...');
 
   useEffect(() => {
-    if (isTransitioning) {
+    if (!isTransitioning) return;
+
+    const timer0 = setTimeout(() => {
       setPhase('zoom');
       setLoadingText('Capturing satellite imagery...');
+    }, 0);
 
-      // Phase 1: Zoom effect (0-800ms)
-      const timer1 = setTimeout(() => {
-        setPhase('process');
-        setLoadingText('Processing terrain data...');
-      }, 800);
+    // Phase 1: Zoom effect (0-800ms)
+    const timer1 = setTimeout(() => {
+      setPhase('process');
+      setLoadingText('Processing terrain data...');
+    }, 800);
 
-      // Update loading text
-      const timer2 = setTimeout(() => {
-        setLoadingText('Generating 3D topography...');
-      }, 1400);
+    // Update loading text
+    const timer2 = setTimeout(() => {
+      setLoadingText('Generating 3D topography...');
+    }, 1400);
 
-      const timer3 = setTimeout(() => {
-        setLoadingText('Initializing analysis engine...');
-      }, 2000);
+    const timer3 = setTimeout(() => {
+      setLoadingText('Initializing analysis engine...');
+    }, 2000);
 
-      // Phase 2: Reveal (2500ms)
-      const timer4 = setTimeout(() => {
-        setPhase('reveal');
-        setLoadingText('Launching visualization...');
-      }, 2500);
+    // Phase 2: Reveal (2500ms)
+    const timer4 = setTimeout(() => {
+      setPhase('reveal');
+      setLoadingText('Launching visualization...');
+    }, 2500);
 
-      // Complete transition
-      const timer5 = setTimeout(() => {
-        onTransitionComplete();
-      }, 3200);
+    // Complete transition
+    const timer5 = setTimeout(() => {
+      onTransitionComplete();
+    }, 3200);
 
-      return () => {
-        clearTimeout(timer1);
-        clearTimeout(timer2);
-        clearTimeout(timer3);
-        clearTimeout(timer4);
-        clearTimeout(timer5);
-      };
-    }
+    return () => {
+      clearTimeout(timer0);
+      clearTimeout(timer1);
+      clearTimeout(timer2);
+      clearTimeout(timer3);
+      clearTimeout(timer4);
+      clearTimeout(timer5);
+    };
   }, [isTransitioning, onTransitionComplete]);
 
   return (
@@ -67,7 +70,7 @@ export function MapTo3DTransition({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.3 }}
-          className="fixed top-0 left-0 bottom-0 right-[420px] z-50 flex items-center justify-center overflow-hidden"
+          className="fixed top-0 left-0 bottom-0 right-0 lg:right-[420px] z-50 flex items-center justify-center overflow-hidden"
         >
           {/* Animated background gradient */}
           <motion.div

@@ -56,6 +56,15 @@ const ZONE_ICONS: Record<ZoneType, string> = {
   terrain: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m8 3 4 8 5-5 5 15H2L8 3z"/></svg>`,
 };
 
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 export function ZoneLabel({
   position,
   type,
@@ -79,11 +88,17 @@ export function ZoneLabel({
       return;
     }
 
-    const timer = setTimeout(() => {
-      const Leaflet = require('leaflet');
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const mod = await import('leaflet');
+      if (cancelled) return;
+      const Leaflet = mod.default ?? mod;
+      const safeLabel = escapeHtml(label);
+      const safeSublabel = sublabel ? escapeHtml(sublabel) : '';
+
       const icon = Leaflet.divIcon({
         html: `
-          <div class="zone-label-wrapper" style="
+          <div class="zone-label-wrapper ${style.bg} ${style.text} border ${style.border}" style="
             display: flex;
             align-items: center;
             gap: 6px;
@@ -97,10 +112,10 @@ export function ZoneLabel({
             opacity: 0;
             transform: translateY(-4px);
             animation: zoneLabelIn 0.3s ease forwards;
-          " class="${style.bg} ${style.text} border ${style.border}">
+          ">
             <span class="${style.icon}">${iconSvg}</span>
-            <span>${label}</span>
-            ${sublabel ? `<span style="opacity: 0.7; font-size: 11px;">${sublabel}</span>` : ''}
+            <span>${safeLabel}</span>
+            ${safeSublabel ? `<span style="opacity: 0.7; font-size: 11px;">${safeSublabel}</span>` : ''}
           </div>
           <style>
             @keyframes zoneLabelIn {
@@ -122,6 +137,7 @@ export function ZoneLabel({
     }, animationDelay);
 
     return () => {
+      cancelled = true;
       clearTimeout(timer);
       if (markerRef.current) {
         map.removeLayer(markerRef.current);

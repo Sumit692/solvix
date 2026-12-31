@@ -8,7 +8,7 @@ import {
   Leaf,
   ChevronRight,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, formatINR } from '@/lib/utils';
 import type { Plan } from '@/types/plan';
 
 interface SectionCardsProps {
@@ -50,22 +50,7 @@ function formatLargeNumber(value: number): string {
   if (value >= 1000) {
     return `${(value / 1000).toFixed(0)}k`;
   }
-  return value.toLocaleString();
-}
-
-function formatCurrency(value: number): string {
-
-  // Crore
-  if (value >= 10000000) {
-    return `₹${(value / 10000000).toFixed(2)}Cr`;
-  }
-
-  // Lakh
-  if (value >= 100000) {
-    return `₹${(value / 100000).toFixed(0)}L`;
-  }
-
-  return `₹${value.toLocaleString('en-IN')}`;
+  return value.toLocaleString('en-IN');
 }
 
 interface SectionCardProps {
@@ -192,7 +177,7 @@ export function SectionCards({
       <SectionCard
         title="Financial"
         subtitle="Costs, savings & incentives"
-        metric={formatCurrency(metrics.netCost)}
+        metric={formatINR(metrics.netCost)}
         metricLabel="net cost"
         icon={<IndianRupee className="h-5 w-5 text-emerald-600" />}
         accentColor="bg-emerald-100 dark:bg-emerald-500/15"

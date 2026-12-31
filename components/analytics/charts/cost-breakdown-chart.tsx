@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { motion } from 'framer-motion';
 import type { Plan } from '@/types/plan';
+import { formatINR } from '@/lib/utils';
 import { ChartContainer } from './chart-components';
 import { generateCostBreakdownData, type CostBreakdownData } from './financial-data';
 
@@ -13,10 +14,7 @@ interface CostBreakdownChartProps {
 }
 
 function formatCurrency(value: number): string {
-  if (value >= 1000) {
-    return `₹${(value / 1000).toFixed(1)}k`;
-  }
-  return `₹${value.toFixed(0)}`;
+  return formatINR(value);
 }
 
 function CustomTooltip({
@@ -47,7 +45,7 @@ function CustomTooltip({
 }
 
 function LegendItem({ item, total }: { item: CostBreakdownData; total: number }) {
-  const percentage = ((item.value / total) * 100).toFixed(0);
+  const percentage = total > 0 ? ((item.value / total) * 100).toFixed(0) : '0';
   
   return (
     <div className="flex items-center justify-between py-1.5">

@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { motion } from "framer-motion"
 import { Eye, EyeOff, Mail, Lock, User, Check, X } from "lucide-react"
 
@@ -14,6 +14,13 @@ import { Separator } from "@/components/ui/separator"
 import { AuthLayout } from "@/components/auth/auth-layout"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/auth0-provider"
+
+const REGISTER_ERROR_MESSAGES: Record<string, string> = {
+  oauth_not_configured:
+    "Google sign-up is not configured yet. Set AUTH0_DOMAIN, AUTH0_CLIENT_ID, and AUTH0_CLIENT_SECRET in your environment.",
+  session_not_configured:
+    "Server session signing is not configured. Set AUTH_SESSION_SECRET in your environment.",
+}
 
 function getPasswordStrength(password: string) {
   let score = 0;
@@ -36,6 +43,7 @@ function getPasswordStrength(password: string) {
 
 export default function RegisterClient() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const { signup, isAuthenticated, isLoading: authLoading } = useAuth()
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
@@ -45,7 +53,11 @@ export default function RegisterClient() {
   const [password, setPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
   const [agreedToTerms, setAgreedToTerms] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const errorParam = searchParams.get("error")
+  const [error, setError] = useState<string | null>(
+    errorParam ? REGISTER_ERROR_MESSAGES[errorParam] || "Sign-up failed. Please try again." : null
+  )
+  const [successMessage, setSuccessMessage] = useState<string | null>(null)
 
   const passwordStrength = useMemo(() => getPasswordStrength(password), [password])
   const passwordsMatch = password === confirmPassword && confirmPassword.length > 0
@@ -72,10 +84,18 @@ export default function RegisterClient() {
 
     setIsLoading(true)
     setError(null)
+    setSuccessMessage(null)
 
     const result = await signup(email, password, name)
 
     if (result.success) {
+      if (result.requiresLogin) {
+        setSuccessMessage(
+          result.message || 'Account created! Please check your email to verify your account before signing in.'
+        )
+        setIsLoading(false)
+        return
+      }
       router.push('/home')
     } else {
       setError(result.error || 'Signup failed')
@@ -83,27 +103,8 @@ export default function RegisterClient() {
     }
   }
 
-  async function handleGoogleSignUp() {
-    // Redirect to Auth0 authorize endpoint for Google OAuth
-    const domain = process.env.NEXT_PUBLIC_AUTH0_DOMAIN;
-    const clientId = process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID;
-
-    // Ensure we are using the origin from the browser window
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const redirectUri = `${origin}/api/auth/callback`;
-
-    console.log('Redirecting to Auth0 with URI:', redirectUri);
-
-    const authUrl = `https://${domain}/authorize?` + new URLSearchParams({
-      response_type: 'code',
-      client_id: clientId || '',
-      redirect_uri: redirectUri,
-      scope: 'openid profile email',
-      connection: 'google-oauth2',
-      screen_hint: 'signup',
-    }).toString();
-
-    window.location.href = authUrl;
+  function handleGoogleSignUp() {
+    window.location.href = '/api/auth/google?mode=signup'
   }
 
   if (authLoading) {
@@ -142,6 +143,15 @@ export default function RegisterClient() {
         {error && (
           <div className="bg-destructive/10 text-destructive text-sm p-3 rounded-md text-center">
             {error}
+          </div>
+        )}
+
+        {successMessage && (
+          <div className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-sm p-3 rounded-md text-center">
+            {successMessage}{" "}
+            <Link href="/login" className="font-semibold underline underline-offset-4">
+              Go to sign in
+            </Link>
           </div>
         )}
 

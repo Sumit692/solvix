@@ -1,4 +1,5 @@
 import type { Plan, PlanConstraints } from '@/types/plan';
+import { calculateAreaWithUnits } from '@/lib/geo';
 
 export interface EnergyEstimate {
   systemSizeKw: number;
@@ -14,16 +15,9 @@ export interface EnergyEstimate {
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 function getAreaAcresFromPlan(plan?: Partial<Plan>): number {
-  if (!plan?.area?.coordinates?.length) return 5;
-
-  const coords = plan.area.coordinates;
-  const latValues = coords.map((p) => p.lat);
-  const lngValues = coords.map((p) => p.lng);
-  const width = Math.max(...lngValues) - Math.min(...lngValues);
-  const height = Math.max(...latValues) - Math.min(...latValues);
-  const approxSquareDegrees = Math.abs(width * height);
-  const acres = approxSquareDegrees * 250000;
-  return clamp(acres, 1, 5000);
+  if (!plan?.area?.coordinates?.length || plan.area.coordinates.length < 3) return 5;
+  const { acres } = calculateAreaWithUnits(plan.area.coordinates);
+  return clamp(acres, 0.05, 5000);
 }
 
 function getSolarFactor(latitude: number) {

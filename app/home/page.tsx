@@ -1,14 +1,15 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import HomeClient from './home-client';
+import { getVerifiedSession } from '@/lib/session';
 
 export default async function HomePage() {
-    const cookieStore = await cookies();
-    const authCookie = cookieStore.get('Solvix_auth');
+  const cookieStore = await cookies();
+  const session = getVerifiedSession(cookieStore);
 
-    if (!authCookie) {
-        redirect('/login');
-    }
+  if (!session) {
+    redirect('/login');
+  }
 
-    return <HomeClient />;
+  return <HomeClient />;
 }

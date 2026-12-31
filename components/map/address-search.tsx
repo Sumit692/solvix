@@ -127,7 +127,6 @@ export function AddressSearch({ className, onLocationSelect }: AddressSearchProp
           format: 'json',
           addressdetails: '1',
           limit: '5',
-          countrycodes: 'us',
         });
 
         const response = await fetch(`${NOMINATIM_API}?${params}`, {
@@ -176,10 +175,6 @@ export function AddressSearch({ className, onLocationSelect }: AddressSearchProp
     (lat: number, lon: number, displayName: string, shortName: string) => {
       map.flyTo([lat, lon], 16, { duration: 1.5 });
 
-      if (onLocationSelect) {
-        onLocationSelect(lat, lon, displayName);
-      }
-      
       saveRecentSearch({
         displayName,
         shortName,
@@ -188,13 +183,13 @@ export function AddressSearch({ className, onLocationSelect }: AddressSearchProp
         timestamp: Date.now(),
       });
       setRecentSearches(getRecentSearches());
-      
+
       setQuery('');
       setResults([]);
       setIsFocused(false);
       setSelectedIndex(-1);
       inputRef.current?.blur();
-      
+
       onLocationSelect?.(lat, lon, displayName);
     },
     [map, onLocationSelect]
@@ -216,11 +211,7 @@ export function AddressSearch({ className, onLocationSelect }: AddressSearchProp
         e.preventDefault();
         const item = allItems[selectedIndex];
         if (item) {
-          if ('id' in item) {
-            handleSelect(item.lat, item.lon, item.displayName, item.shortName);
-          } else {
-            handleSelect(item.lat, item.lon, item.displayName, item.shortName);
-          }
+          handleSelect(item.lat, item.lon, item.displayName, item.shortName);
         }
       } else if (e.key === 'Escape') {
         setIsFocused(false);
@@ -254,7 +245,9 @@ export function AddressSearch({ className, onLocationSelect }: AddressSearchProp
           onKeyDown={handleKeyDown}
           className="pl-9 pr-9 h-11 bg-background/95 backdrop-blur-sm shadow-lg border-border/50"
         />
-        {query && (
+        {isLoading ? (
+          <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
+        ) : query ? (
           <Button
             variant="ghost"
             size="icon"
@@ -267,10 +260,7 @@ export function AddressSearch({ className, onLocationSelect }: AddressSearchProp
           >
             <X className="h-4 w-4" />
           </Button>
-        )}
-        {isLoading && (
-          <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
-        )}
+        ) : null}
       </div>
 
       <AnimatePresence>

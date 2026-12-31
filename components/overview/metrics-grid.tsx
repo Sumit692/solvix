@@ -9,7 +9,7 @@ import {
   TrendingUp,
   ArrowUpRight,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, formatINR } from '@/lib/utils';
 
 interface MetricsGridProps {
   systemSizeKw: number;
@@ -19,21 +19,6 @@ interface MetricsGridProps {
   paybackYears: number;
   annualSavings: number;
   className?: string;
-}
-
-function formatCurrency(value: number): string {
-
-  // Crores
-  if (value >= 10000000) {
-    return `₹${(value / 10000000).toFixed(2)}Cr`;
-  }
-
-  // Lakhs
-  if (value >= 100000) {
-    return `₹${(value / 100000).toFixed(0)}L`;
-  }
-
-  return `₹${value.toLocaleString('en-IN')}`;
 }
 
 function formatLargeNumber(value: number): string {
@@ -82,7 +67,7 @@ export function MetricsGrid({
 }: MetricsGridProps) {
 
   const savingsPercent = totalCost > 0 ? ((totalCost - netCost) / totalCost) * 100 : 0;
-  const roi25Year = annualSavings * 25;
+  const grossSavings25Year = annualSavings * 25;
 
   return (
     <motion.div
@@ -112,7 +97,7 @@ export function MetricsGrid({
 
             <div className="flex items-baseline gap-2">
               <span className="text-5xl font-bold tracking-tight text-foreground">
-                {systemSizeKw}
+                {systemSizeKw.toLocaleString('en-IN', { maximumFractionDigits: 1 })}
               </span>
               <span className="text-xl text-muted-foreground font-medium">
                 kW
@@ -171,7 +156,7 @@ export function MetricsGrid({
           </div>
 
           <div className="text-2xl font-bold text-foreground">
-            {formatCurrency(netCost)}
+            {formatINR(netCost)}
           </div>
 
           <div className="flex items-center gap-2 mt-2 text-xs">
@@ -182,7 +167,7 @@ export function MetricsGrid({
             </span>
 
             <span className="text-muted-foreground">
-              from {formatCurrency(totalCost)}
+              from {formatINR(totalCost)}
             </span>
 
           </div>
@@ -205,7 +190,7 @@ export function MetricsGrid({
           </div>
 
           <div className="text-2xl font-bold text-foreground">
-            {paybackYears}
+            {paybackYears.toFixed(1)}
             <span className="text-sm text-muted-foreground ml-1">
               yrs
             </span>
@@ -229,7 +214,7 @@ export function MetricsGrid({
           </div>
 
           <div className="text-2xl font-bold text-foreground">
-            {formatCurrency(annualSavings)}
+            {formatINR(annualSavings)}
             <span className="text-sm text-muted-foreground ml-1">
               /yr
             </span>
@@ -237,8 +222,8 @@ export function MetricsGrid({
 
           <p className="text-xs text-muted-foreground mt-2">
             <span className="text-violet-600 font-medium">
-              {formatCurrency(roi25Year)}
-            </span> over 25 years
+              {formatINR(grossSavings25Year)}
+            </span> gross over 25 years
           </p>
 
         </motion.div>

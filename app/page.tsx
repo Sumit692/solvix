@@ -1,12 +1,13 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { Hero, HowItWorks, StatsBar, Testimonials, FinalCTA, Footer } from "@/components/landing"
+import { Hero, HowItWorks, StatsBar, Testimonials, FinalCTA, Footer } from '@/components/landing';
+import { getVerifiedSession } from '@/lib/session';
 
 export default async function Page() {
   const cookieStore = await cookies();
-  const authCookie = cookieStore.get('Solvix_auth');
+  const session = getVerifiedSession(cookieStore);
 
-  if (authCookie) {
+  if (session) {
     redirect('/home');
   }
 
@@ -19,5 +20,5 @@ export default async function Page() {
       <FinalCTA />
       <Footer />
     </main>
-  )
+  );
 }

@@ -64,7 +64,7 @@ export function Testimonials() {
               </div>
 
               <p className="text-lg text-foreground mb-8 leading-relaxed">
-                "{item.quote}"
+                &ldquo;{item.quote}&rdquo;
               </p>
 
               <div className="flex items-center gap-4">

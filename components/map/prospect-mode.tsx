@@ -197,21 +197,18 @@ export function ProspectMode({
 
   const handleComplete = useCallback(() => {
     if (canComplete) {
-      onComplete(points);
+      const completedPoints = points;
+      setPoints([]);
+      setTool('polygon');
+      onComplete(completedPoints);
     }
   }, [canComplete, points, onComplete]);
 
   const handleCancel = useCallback(() => {
     setPoints([]);
+    setTool('polygon');
     onCancel();
   }, [onCancel]);
-
-  useEffect(() => {
-    if (!isActive) {
-      setPoints([]);
-      setTool('polygon');
-    }
-  }, [isActive]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

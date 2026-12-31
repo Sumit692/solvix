@@ -1,14 +1,20 @@
+import { Suspense } from 'react';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import LoginClient from './login-client';
+import { getVerifiedSession } from '@/lib/session';
 
 export default async function LoginPage() {
-    const cookieStore = await cookies();
-    const authCookie = cookieStore.get('Solvix_auth');
+  const cookieStore = await cookies();
+  const session = getVerifiedSession(cookieStore);
 
-    if (authCookie) {
-        redirect('/home');
-    }
+  if (session) {
+    redirect('/home');
+  }
 
-    return <LoginClient />;
+  return (
+    <Suspense fallback={null}>
+      <LoginClient />
+    </Suspense>
+  );
 }

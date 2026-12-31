@@ -5,17 +5,14 @@ import { useMap } from 'react-leaflet';
 import type * as Leaflet from 'leaflet';
 import type { PolygonCoordinates } from '../prospect-mode';
 
-function getLeaflet() {
-  if (typeof window === 'undefined') return null;
-  return require('leaflet') as typeof import('leaflet');
+type LeafletModule = typeof import('leaflet');
+
+async function loadLeaflet(): Promise<LeafletModule> {
+  const mod = await import('leaflet');
+  return (mod.default ?? mod) as unknown as LeafletModule;
 }
 
-export type OverlayType = 
-  | 'terrain' 
-  | 'solar' 
-  | 'wind' 
-  | 'exclusion' 
-  | 'optimal';
+export type OverlayType = 'terrain' | 'solar' | 'wind' | 'exclusion' | 'optimal';
 
 export interface OverlayConfig {
   id: OverlayType;
@@ -69,416 +66,289 @@ interface BaseOverlayProps {
   onAnimationComplete?: () => void;
 }
 
-// Generate random gradient zones within the polygon bounds
 function generateGradientZones(
+  L: LeafletModule,
   polygon: PolygonCoordinates[],
-  zoneCount: number = 8
+  zoneCount = 8
 ): Leaflet.LatLngBounds[] {
-  const Leaflet = getLeaflet();
-  if (!Leaflet) return [];
-
-  const bounds = Leaflet.latLngBounds(polygon.map((p: PolygonCoordinates) => [p.lat, p.lng] as Leaflet.LatLngTuple));
+  const bounds = L.latLngBounds(
+    polygon.map((p) => [p.lat, p.lng] as Leaflet.LatLngTuple)
+  );
   const zones: Leaflet.LatLngBounds[] = [];
-  
   const sw = bounds.getSouthWest();
   const ne = bounds.getNorthEast();
   const latRange = ne.lat - sw.lat;
   const lngRange = ne.lng - sw.lng;
-  
+
   for (let i = 0; i < zoneCount; i++) {
-    const centerLat = sw.lat + (Math.random() * latRange);
-    const centerLng = sw.lng + (Math.random() * lngRange);
-    const size = 0.15 + (Math.random() * 0.25);
-    
-    zones.push(Leaflet.latLngBounds(
-      [centerLat - (latRange * size / 2), centerLng - (lngRange * size / 2)],
-      [centerLat + (latRange * size / 2), centerLng + (lngRange * size / 2)]
-    ));
+    const centerLat = sw.lat + Math.random() * latRange;
+    const centerLng = sw.lng + Math.random() * lngRange;
+    const size = 0.15 + Math.random() * 0.25;
+
+    zones.push(
+      L.latLngBounds(
+        [centerLat - (latRange * size) / 2, centerLng - (lngRange * size) / 2],
+        [centerLat + (latRange * size) / 2, centerLng + (lngRange * size) / 2]
+      )
+    );
   }
-  
+
   return zones;
 }
 
-// Create an SVG pattern for hatching
-function createHatchPattern(): string {
-  return `
-    <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10">
-      <line x1="0" y1="10" x2="10" y2="0" stroke="#c0392b" stroke-width="1.5"/>
-    </svg>
-  `;
-}
-
-// Terrain Overlay - Heat map style elevation visualization
-export function TerrainOverlay({ polygon, visible, onAnimationComplete }: BaseOverlayProps) {
+function useStaggeredOverlay({
+  polygon,
+  visible,
+  onAnimationComplete,
+  overlayType,
+  zoneCount,
+  delayMs,
+  opacityStep,
+  warmBias = false,
+}: BaseOverlayProps & {
+  overlayType: 'terrain' | 'solar' | 'wind';
+  zoneCount: number;
+  delayMs: number;
+  opacityStep: number;
+  warmBias?: boolean;
+}) {
   const map = useMap();
   const layersRef = useRef<Leaflet.Layer[]>([]);
-  const animatingRef = useRef(false);
 
   useEffect(() => {
-    if (!visible || animatingRef.current) {
-      // Clean up layers when not visible
-      if (!visible) {
-        layersRef.current.forEach(layer => map.removeLayer(layer));
-        layersRef.current = [];
-      }
+    if (!visible) {
+      layersRef.current.forEach((layer) => map.removeLayer(layer));
+      layersRef.current = [];
       return;
     }
 
-    animatingRef.current = true;
-    const config = OVERLAY_CONFIGS.terrain;
-    const zones = generateGradientZones(polygon, 12);
-    
-    // Create polygon mask
-    const Leaflet = getLeaflet();
-    if (!Leaflet) return;
+    let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const config = OVERLAY_CONFIGS[overlayType];
 
-    const polygonLayer = Leaflet.polygon(
-      polygon.map((p: PolygonCoordinates) => [p.lat, p.lng] as Leaflet.LatLngTuple),
-      {
-        color: 'transparent',
-        fillColor: config.colors[0],
-        fillOpacity: 0,
-        weight: 0,
+    loadLeaflet().then((L) => {
+      if (cancelled) return;
+      const zones = generateGradientZones(L, polygon, zoneCount);
+
+      if (overlayType === 'terrain') {
+        const polygonLayer = L.polygon(
+          polygon.map((p) => [p.lat, p.lng] as Leaflet.LatLngTuple),
+          { color: 'transparent', fillColor: config.colors[0], fillOpacity: 0, weight: 0 }
+        ).addTo(map);
+        layersRef.current.push(polygonLayer);
       }
-    ).addTo(map);
-    layersRef.current.push(polygonLayer);
 
-    // Create gradient zones with staggered animation
-    zones.forEach((zoneBounds, index) => {
-      const colorIndex = Math.floor(Math.random() * config.colors.length);
-      
-      setTimeout(() => {
-        if (!visible) return;
-        
-        const rect = Leaflet.rectangle(zoneBounds, {
-          color: 'transparent',
-          fillColor: config.colors[colorIndex],
-          fillOpacity: 0,
-          weight: 0,
-        }).addTo(map);
-        
-        layersRef.current.push(rect);
-        
-        // Animate opacity
-        let opacity = 0;
-        const targetOpacity = config.opacity * (0.6 + Math.random() * 0.4);
-        const animate = () => {
-          if (opacity < targetOpacity) {
-            opacity += 0.05;
-            rect.setStyle({ fillOpacity: Math.min(opacity, targetOpacity) });
-            requestAnimationFrame(animate);
-          } else if (index === zones.length - 1) {
-            animatingRef.current = false;
-            onAnimationComplete?.();
-          }
-        };
-        animate();
-      }, index * 80);
+      zones.forEach((zoneBounds, index) => {
+        const rawIndex = warmBias
+          ? Math.floor(Math.random() * config.colors.length * 1.3)
+          : Math.floor(Math.random() * config.colors.length);
+        const colorIndex = Math.min(config.colors.length - 1, rawIndex);
+
+        const timer = setTimeout(() => {
+          if (cancelled) return;
+
+          const rect = L.rectangle(zoneBounds, {
+            color: 'transparent',
+            fillColor: config.colors[colorIndex],
+            fillOpacity: 0,
+            weight: 0,
+          }).addTo(map);
+
+          layersRef.current.push(rect);
+
+          let opacity = 0;
+          const targetOpacity = config.opacity * (0.65 + Math.random() * 0.35);
+          const animate = () => {
+            if (cancelled) return;
+            if (opacity < targetOpacity) {
+              opacity += opacityStep;
+              rect.setStyle({ fillOpacity: Math.min(opacity, targetOpacity) });
+              requestAnimationFrame(animate);
+            } else if (index === zones.length - 1) {
+              onAnimationComplete?.();
+            }
+          };
+          animate();
+        }, index * delayMs);
+        timers.push(timer);
+      });
     });
 
     return () => {
-      layersRef.current.forEach(layer => map.removeLayer(layer));
+      cancelled = true;
+      timers.forEach(clearTimeout);
+      layersRef.current.forEach((layer) => map.removeLayer(layer));
       layersRef.current = [];
-      animatingRef.current = false;
     };
-  }, [map, polygon, visible, onAnimationComplete]);
+  }, [map, polygon, visible, onAnimationComplete, overlayType, zoneCount, delayMs, opacityStep, warmBias]);
+}
 
+export function TerrainOverlay(props: BaseOverlayProps) {
+  useStaggeredOverlay({ ...props, overlayType: 'terrain', zoneCount: 12, delayMs: 80, opacityStep: 0.05 });
   return null;
 }
 
-// Solar Irradiance Overlay - Yellow-orange gradient
-export function SolarOverlay({ polygon, visible, onAnimationComplete }: BaseOverlayProps) {
-  const map = useMap();
-  const layersRef = useRef<Leaflet.Layer[]>([]);
-  const animatingRef = useRef(false);
-
-  useEffect(() => {
-    if (!visible || animatingRef.current) {
-      if (!visible) {
-        layersRef.current.forEach(layer => map.removeLayer(layer));
-        layersRef.current = [];
-      }
-      return;
-    }
-
-    animatingRef.current = true;
-    const config = OVERLAY_CONFIGS.solar;
-    const zones = generateGradientZones(polygon, 10);
-    
-    const Leaflet = getLeaflet();
-    if (!Leaflet) return;
-
-    zones.forEach((zoneBounds, index) => {
-      // Bias toward warmer colors (higher irradiance)
-      const colorIndex = Math.min(
-        config.colors.length - 1,
-        Math.floor(Math.random() * config.colors.length * 1.3)
-      );
-      
-      setTimeout(() => {
-        if (!visible) return;
-        
-        const rect = Leaflet.rectangle(zoneBounds, {
-          color: 'transparent',
-          fillColor: config.colors[Math.min(colorIndex, config.colors.length - 1)],
-          fillOpacity: 0,
-          weight: 0,
-        }).addTo(map);
-        
-        layersRef.current.push(rect);
-        
-        let opacity = 0;
-        const targetOpacity = config.opacity * (0.7 + Math.random() * 0.3);
-        const animate = () => {
-          if (opacity < targetOpacity) {
-            opacity += 0.04;
-            rect.setStyle({ fillOpacity: Math.min(opacity, targetOpacity) });
-            requestAnimationFrame(animate);
-          } else if (index === zones.length - 1) {
-            animatingRef.current = false;
-            onAnimationComplete?.();
-          }
-        };
-        animate();
-      }, index * 100);
-    });
-
-    return () => {
-      layersRef.current.forEach(layer => map.removeLayer(layer));
-      layersRef.current = [];
-      animatingRef.current = false;
-    };
-  }, [map, polygon, visible, onAnimationComplete]);
-
+export function SolarOverlay(props: BaseOverlayProps) {
+  useStaggeredOverlay({ ...props, overlayType: 'solar', zoneCount: 10, delayMs: 100, opacityStep: 0.04, warmBias: true });
   return null;
 }
 
-// Wind Potential Overlay - Blue gradient
-export function WindOverlay({ polygon, visible, onAnimationComplete }: BaseOverlayProps) {
-  const map = useMap();
-  const layersRef = useRef<Leaflet.Layer[]>([]);
-  const animatingRef = useRef(false);
-
-  useEffect(() => {
-    if (!visible || animatingRef.current) {
-      if (!visible) {
-        layersRef.current.forEach(layer => map.removeLayer(layer));
-        layersRef.current = [];
-      }
-      return;
-    }
-
-    animatingRef.current = true;
-    const config = OVERLAY_CONFIGS.wind;
-    const zones = generateGradientZones(polygon, 8);
-    
-    const Leaflet = getLeaflet();
-    if (!Leaflet) return;
-
-    zones.forEach((zoneBounds, index) => {
-      const colorIndex = Math.floor(Math.random() * config.colors.length);
-      
-      setTimeout(() => {
-        if (!visible) return;
-        
-        const rect = Leaflet.rectangle(zoneBounds, {
-          color: 'transparent',
-          fillColor: config.colors[colorIndex],
-          fillOpacity: 0,
-          weight: 0,
-        }).addTo(map);
-        
-        layersRef.current.push(rect);
-        
-        let opacity = 0;
-        const targetOpacity = config.opacity * (0.6 + Math.random() * 0.4);
-        const animate = () => {
-          if (opacity < targetOpacity) {
-            opacity += 0.04;
-            rect.setStyle({ fillOpacity: Math.min(opacity, targetOpacity) });
-            requestAnimationFrame(animate);
-          } else if (index === zones.length - 1) {
-            animatingRef.current = false;
-            onAnimationComplete?.();
-          }
-        };
-        animate();
-      }, index * 90);
-    });
-
-    return () => {
-      layersRef.current.forEach(layer => map.removeLayer(layer));
-      layersRef.current = [];
-      animatingRef.current = false;
-    };
-  }, [map, polygon, visible, onAnimationComplete]);
-
+export function WindOverlay(props: BaseOverlayProps) {
+  useStaggeredOverlay({ ...props, overlayType: 'wind', zoneCount: 8, delayMs: 90, opacityStep: 0.04 });
   return null;
 }
 
-// Exclusion Zone Overlay - Red hatching pattern
 export function ExclusionOverlay({ polygon, visible, onAnimationComplete }: BaseOverlayProps) {
   const map = useMap();
   const layersRef = useRef<Leaflet.Layer[]>([]);
-  const animatingRef = useRef(false);
 
   useEffect(() => {
-    if (!visible || animatingRef.current) {
-      if (!visible) {
-        layersRef.current.forEach(layer => map.removeLayer(layer));
-        layersRef.current = [];
-      }
+    if (!visible) {
+      layersRef.current.forEach((layer) => map.removeLayer(layer));
+      layersRef.current = [];
       return;
     }
 
-    animatingRef.current = true;
+    let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
     const config = OVERLAY_CONFIGS.exclusion;
-    const Leaflet = getLeaflet();
-    if (!Leaflet) return;
 
-    const bounds = Leaflet.latLngBounds(polygon.map((p: PolygonCoordinates) => [p.lat, p.lng] as Leaflet.LatLngTuple));
-    
-    // Create 1-2 exclusion zones (simulating setbacks, wetlands, etc.)
-    const exclusionZones: Leaflet.LatLngBounds[] = [];
-    const sw = bounds.getSouthWest();
-    const ne = bounds.getNorthEast();
-    const latRange = ne.lat - sw.lat;
-    const lngRange = ne.lng - sw.lng;
-    
-    // Corner exclusion (setback)
-    exclusionZones.push(Leaflet.latLngBounds(
-      [sw.lat, sw.lng],
-      [sw.lat + latRange * 0.15, sw.lng + lngRange * 0.2]
-    ));
-    
-    // Random internal exclusion (wetland/creek)
-    if (Math.random() > 0.3) {
-      const centerLat = sw.lat + latRange * (0.4 + Math.random() * 0.3);
-      const centerLng = sw.lng + lngRange * (0.3 + Math.random() * 0.4);
-      exclusionZones.push(Leaflet.latLngBounds(
-        [centerLat - latRange * 0.08, centerLng - lngRange * 0.15],
-        [centerLat + latRange * 0.08, centerLng + lngRange * 0.15]
-      ));
-    }
+    loadLeaflet().then((L) => {
+      if (cancelled) return;
+      const bounds = L.latLngBounds(
+        polygon.map((p) => [p.lat, p.lng] as Leaflet.LatLngTuple)
+      );
+      const sw = bounds.getSouthWest();
+      const ne = bounds.getNorthEast();
+      const latRange = ne.lat - sw.lat;
+      const lngRange = ne.lng - sw.lng;
 
-    exclusionZones.forEach((zoneBounds, index) => {
-      setTimeout(() => {
-        if (!visible) return;
-        
-        const rect = Leaflet.rectangle(zoneBounds, {
-          color: config.colors[0],
-          fillColor: config.colors[0],
-          fillOpacity: 0,
-          weight: 2,
-          dashArray: '5, 5',
-        }).addTo(map);
-        
-        layersRef.current.push(rect);
-        
-        let opacity = 0;
-        const targetOpacity = config.opacity;
-        const animate = () => {
-          if (opacity < targetOpacity) {
-            opacity += 0.03;
-            rect.setStyle({ fillOpacity: Math.min(opacity, targetOpacity) });
-            requestAnimationFrame(animate);
-          } else if (index === exclusionZones.length - 1) {
-            animatingRef.current = false;
-            onAnimationComplete?.();
-          }
-        };
-        animate();
-      }, index * 200);
+      const exclusionZones: Leaflet.LatLngBounds[] = [
+        L.latLngBounds(
+          [sw.lat, sw.lng],
+          [sw.lat + latRange * 0.15, sw.lng + lngRange * 0.2]
+        ),
+      ];
+
+      if (Math.random() > 0.3) {
+        const centerLat = sw.lat + latRange * (0.4 + Math.random() * 0.3);
+        const centerLng = sw.lng + lngRange * (0.3 + Math.random() * 0.4);
+        exclusionZones.push(
+          L.latLngBounds(
+            [centerLat - latRange * 0.08, centerLng - lngRange * 0.15],
+            [centerLat + latRange * 0.08, centerLng + lngRange * 0.15]
+          )
+        );
+      }
+
+      exclusionZones.forEach((zoneBounds, index) => {
+        const timer = setTimeout(() => {
+          if (cancelled) return;
+          const rect = L.rectangle(zoneBounds, {
+            color: config.colors[0],
+            fillColor: config.colors[0],
+            fillOpacity: 0,
+            weight: 2,
+            dashArray: '5, 5',
+          }).addTo(map);
+          layersRef.current.push(rect);
+
+          let opacity = 0;
+          const animate = () => {
+            if (cancelled) return;
+            if (opacity < config.opacity) {
+              opacity += 0.03;
+              rect.setStyle({ fillOpacity: Math.min(opacity, config.opacity) });
+              requestAnimationFrame(animate);
+            } else if (index === exclusionZones.length - 1) {
+              onAnimationComplete?.();
+            }
+          };
+          animate();
+        }, index * 200);
+        timers.push(timer);
+      });
     });
 
     return () => {
-      layersRef.current.forEach(layer => map.removeLayer(layer));
+      cancelled = true;
+      timers.forEach(clearTimeout);
+      layersRef.current.forEach((layer) => map.removeLayer(layer));
       layersRef.current = [];
-      animatingRef.current = false;
     };
   }, [map, polygon, visible, onAnimationComplete]);
 
   return null;
 }
 
-// Optimal Zone Overlay - Green highlighting for best placement
 export function OptimalOverlay({ polygon, visible, onAnimationComplete }: BaseOverlayProps) {
   const map = useMap();
   const layersRef = useRef<Leaflet.Layer[]>([]);
-  const animatingRef = useRef(false);
 
   useEffect(() => {
-    if (!visible || animatingRef.current) {
-      if (!visible) {
-        layersRef.current.forEach(layer => map.removeLayer(layer));
-        layersRef.current = [];
-      }
+    if (!visible) {
+      layersRef.current.forEach((layer) => map.removeLayer(layer));
+      layersRef.current = [];
       return;
     }
 
-    animatingRef.current = true;
+    let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
     const config = OVERLAY_CONFIGS.optimal;
-    const Leaflet = getLeaflet();
-    if (!Leaflet) return;
 
-    const bounds = Leaflet.latLngBounds(polygon.map((p: PolygonCoordinates) => [p.lat, p.lng] as Leaflet.LatLngTuple));
-    
-    // Create 2-3 optimal zones (the best spots for installation)
-    const optimalZones: Leaflet.LatLngBounds[] = [];
-    const sw = bounds.getSouthWest();
-    const ne = bounds.getNorthEast();
-    const latRange = ne.lat - sw.lat;
-    const lngRange = ne.lng - sw.lng;
-    
-    // Main optimal zone
-    const mainLat = sw.lat + latRange * (0.3 + Math.random() * 0.2);
-    const mainLng = sw.lng + lngRange * (0.4 + Math.random() * 0.2);
-    optimalZones.push(Leaflet.latLngBounds(
-      [mainLat, mainLng],
-      [mainLat + latRange * 0.35, mainLng + lngRange * 0.4]
-    ));
-    
-    // Secondary optimal zone
-    const secLat = sw.lat + latRange * (0.55 + Math.random() * 0.2);
-    const secLng = sw.lng + lngRange * (0.1 + Math.random() * 0.2);
-    optimalZones.push(Leaflet.latLngBounds(
-      [secLat, secLng],
-      [secLat + latRange * 0.25, secLng + lngRange * 0.3]
-    ));
+    loadLeaflet().then((L) => {
+      if (cancelled) return;
+      const bounds = L.latLngBounds(
+        polygon.map((p) => [p.lat, p.lng] as Leaflet.LatLngTuple)
+      );
+      const sw = bounds.getSouthWest();
+      const ne = bounds.getNorthEast();
+      const latRange = ne.lat - sw.lat;
+      const lngRange = ne.lng - sw.lng;
 
-    optimalZones.forEach((zoneBounds, index) => {
-      setTimeout(() => {
-        if (!visible) return;
-        
-        const rect = Leaflet.rectangle(zoneBounds, {
-          color: config.colors[0],
-          fillColor: config.colors[0],
-          fillOpacity: 0,
-          weight: 2,
-        }).addTo(map);
-        
-        layersRef.current.push(rect);
-        
-        let opacity = 0;
-        const targetOpacity = config.opacity;
-        const animate = () => {
-          if (opacity < targetOpacity) {
-            opacity += 0.035;
-            rect.setStyle({ fillOpacity: Math.min(opacity, targetOpacity) });
-            requestAnimationFrame(animate);
-          } else if (index === optimalZones.length - 1) {
-            animatingRef.current = false;
-            onAnimationComplete?.();
-          }
-        };
-        animate();
-      }, index * 300);
+      const mainLat = sw.lat + latRange * (0.3 + Math.random() * 0.2);
+      const mainLng = sw.lng + lngRange * (0.4 + Math.random() * 0.2);
+      const secLat = sw.lat + latRange * (0.55 + Math.random() * 0.2);
+      const secLng = sw.lng + lngRange * (0.1 + Math.random() * 0.2);
+
+      const optimalZones: Leaflet.LatLngBounds[] = [
+        L.latLngBounds([mainLat, mainLng], [mainLat + latRange * 0.35, mainLng + lngRange * 0.4]),
+        L.latLngBounds([secLat, secLng], [secLat + latRange * 0.25, secLng + lngRange * 0.3]),
+      ];
+
+      optimalZones.forEach((zoneBounds, index) => {
+        const timer = setTimeout(() => {
+          if (cancelled) return;
+          const rect = L.rectangle(zoneBounds, {
+            color: config.colors[0],
+            fillColor: config.colors[0],
+            fillOpacity: 0,
+            weight: 2,
+          }).addTo(map);
+          layersRef.current.push(rect);
+
+          let opacity = 0;
+          const animate = () => {
+            if (cancelled) return;
+            if (opacity < config.opacity) {
+              opacity += 0.035;
+              rect.setStyle({ fillOpacity: Math.min(opacity, config.opacity) });
+              requestAnimationFrame(animate);
+            } else if (index === optimalZones.length - 1) {
+              onAnimationComplete?.();
+            }
+          };
+          animate();
+        }, index * 300);
+        timers.push(timer);
+      });
     });
 
     return () => {
-      layersRef.current.forEach(layer => map.removeLayer(layer));
+      cancelled = true;
+      timers.forEach(clearTimeout);
+      layersRef.current.forEach((layer) => map.removeLayer(layer));
       layersRef.current = [];
-      animatingRef.current = false;
     };
   }, [map, polygon, visible, onAnimationComplete]);
 

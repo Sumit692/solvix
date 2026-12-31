@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 import { motion } from 'framer-motion';
 import type { Plan } from '@/types/plan';
+import { formatINR } from '@/lib/utils';
 import { ChartContainer, ChartLegend, CHART_COLORS, AXIS_TICK_STYLE, GRID_STYLE } from './chart-components';
 import { generateCashFlowData, type CashFlowData } from './financial-data';
 
@@ -22,11 +23,7 @@ interface CashFlowChartProps {
 }
 
 function formatCurrency(value: number): string {
-  const absValue = Math.abs(value);
-  if (absValue >= 1000) {
-    return `${value < 0 ? '-' : ''}₹${(absValue / 1000).toFixed(0)}k`;
-  }
-  return `${value < 0 ? '-' : ''}₹${absValue.toFixed(0)}`;
+  return formatINR(value);
 }
 
 interface TooltipPayload {

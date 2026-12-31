@@ -42,7 +42,7 @@ export function FinalCTA() {
           transition={{ duration: 0.6, delay: 0.2 }}
           className="max-w-2xl mx-auto text-xl text-muted-foreground mb-10"
         >
-          Start analyzing your land's potential today. No commitment, just clear, actionable data.
+          Start analyzing your land&apos;s potential today. No commitment, just clear, actionable data.
         </motion.p>
 
         <motion.div

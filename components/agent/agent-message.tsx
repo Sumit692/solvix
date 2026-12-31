@@ -189,10 +189,10 @@ function SummaryCard({ data }: { data: SummaryData }) {
   const formatNumber = (value: number) => new Intl.NumberFormat('en-US').format(value);
 
   const metrics = [
-    { icon: Sun, label: 'System Size', value: `${data.systemSizeKw} kW`, color: 'text-amber-500 bg-amber-500/10' },
+    { icon: Sun, label: 'System Size', value: `${data.systemSizeKw.toLocaleString('en-IN', { maximumFractionDigits: 1 })} kW`, color: 'text-amber-500 bg-amber-500/10' },
     { icon: Zap, label: 'Annual Production', value: `${formatNumber(data.annualProductionKwh)} kWh`, color: 'text-yellow-500 bg-yellow-500/10' },
     { icon: DollarSign, label: 'Net Cost', value: formatCurrency(data.netCost), color: 'text-emerald-500 bg-emerald-500/10' },
-    { icon: Clock, label: 'Payback', value: `${data.paybackYears} years`, color: 'text-blue-500 bg-blue-500/10' },
+    { icon: Clock, label: 'Payback', value: `${data.paybackYears.toFixed(1)} years`, color: 'text-blue-500 bg-blue-500/10' },
     { icon: TrendingUp, label: 'Annual Savings', value: formatCurrency(data.annualSavings), color: 'text-violet-500 bg-violet-500/10' },
     { icon: Leaf, label: 'CO₂ Offset', value: `${data.co2OffsetTons.toFixed(1)} tons/yr`, color: 'text-green-500 bg-green-500/10' },
   ];
